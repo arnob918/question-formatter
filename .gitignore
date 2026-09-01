@@ -39,3 +39,10 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Question papers are copyrighted coursework: keep them local.
+*.pdf
+!public/pdf.worker.min.mjs
+
+# The pdf.js worker is copied in by scripts/copy-pdf-worker.mjs on install.
+/public/pdf.worker.min.mjs
