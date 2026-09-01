@@ -50,26 +50,31 @@ Papers in the EDUDENT layout: `(1 of 50 )` question markers, options `a)`–`e)`
 column on true/false questions, and `Correct Ans : X` on single-best-answer questions. English text,
 no images.
 
-There is no manual correction step, so `npm run verify:parse` is what guards against a silent
+There is no manual correction step, so `pnpm verify:parse` is what guards against a silent
 mis-parse. Run it against any new paper you are unsure of.
 
 ## Development
 
+This project uses **pnpm**.
+
 ```bash
-npm install          # also copies the pdf.js worker into public/
-npm run dev
-npm run build
+pnpm install         # also copies the pdf.js worker into public/
+pnpm dev
+pnpm build
 ```
 
-To test on a phone, run `npm run dev` and open the printed Network URL on a device on the same
-Wi-Fi.
+To test on a phone, run `pnpm dev` and open the printed Network URL on a device on the same Wi-Fi.
+
+`pnpm-workspace.yaml` denies `core-js`'s postinstall script. That script only prints a funding
+banner and compiles nothing, so denying it is both safe and what keeps a clean install from
+stopping to ask.
 
 ### Verification
 
 ```bash
-npm run verify                      # typecheck + both suites, needs a sample paper
-npm run verify:parse  "paper.pdf"
-npm run verify:layout "paper.pdf" --write ./out
+pnpm verify                          # typecheck + both suites, needs a sample paper
+pnpm verify:parse  "paper.pdf"
+pnpm verify:layout "paper.pdf" --write ./out
 ```
 
 The scripts import the app's own TypeScript modules directly (via Node's type stripping and a small
@@ -118,4 +123,5 @@ imitation of it. What you see cannot drift from what you download.
 ## Deploying
 
 Import the repository on Vercel and accept the defaults — it is a static Next.js app with no
-server, no environment variables and no API routes.
+server, no environment variables and no API routes. Vercel detects pnpm from `pnpm-lock.yaml`;
+there is deliberately no second lockfile, since two of them make the package manager ambiguous.

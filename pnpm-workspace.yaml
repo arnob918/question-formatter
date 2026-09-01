@@ -1,0 +1,16 @@
+# core-js's postinstall only prints a funding banner; it compiles nothing,
+# so there is no reason to run it. Denying it explicitly keeps `pnpm install`
+# from stopping to ask on every clean checkout and on the deploy host.
+allowBuilds:
+  core-js: false
+minimumReleaseAgeExclude:
+  - '@next/env@16.3.4'
+  - '@next/swc-darwin-arm64@16.3.4'
+  - '@next/swc-darwin-x64@16.3.4'
+  - '@next/swc-linux-arm64-gnu@16.3.4'
+  - '@next/swc-linux-arm64-musl@16.3.4'
+  - '@next/swc-linux-x64-gnu@16.3.4'
+  - '@next/swc-linux-x64-musl@16.3.4'
+  - '@next/swc-win32-arm64-msvc@16.3.4'
+  - '@next/swc-win32-x64-msvc@16.3.4'
+  - next@16.3.4

@@ -10,7 +10,7 @@
     "prebuild": "node scripts/copy-pdf-worker.mjs",
     "postinstall": "node scripts/copy-pdf-worker.mjs",
     "typecheck": "tsc --noEmit",
-    "verify": "npm run typecheck && npm run verify:parse && npm run verify:layout",
+    "verify": "tsc --noEmit && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/ts-resolve.mjs scripts/verify-parse.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/ts-resolve.mjs scripts/verify-layout.mjs",
     "verify:parse": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/ts-resolve.mjs scripts/verify-parse.mjs",
     "verify:layout": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/ts-resolve.mjs scripts/verify-layout.mjs"
   },
