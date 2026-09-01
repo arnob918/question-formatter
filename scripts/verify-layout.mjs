@@ -9,10 +9,74 @@ import { fileURLToPath } from "node:url";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { extractPages } from "../lib/pdf/extract.ts";
 import { buildRows } from "../lib/pdf/rows.ts";
-import { makePaper, segment } from "../lib/pdf/segment.ts";
+import { segment } from "../lib/pdf/segment.ts";
 import { DEFAULT_SETTINGS, defaultFilter } from "../lib/settings.ts";
 import { layout } from "../lib/render/layout.ts";
 import { autofit } from "../lib/render/autofit.ts";
+import { tile, gridFor } from "../lib/render/tile.ts";
+import { assemble } from "../lib/render/assemble.ts";
+import { PDFDocument } from "pdf-lib";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync as readBytes, writeFileSync as writeBytes } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const havePoppler = (() => {
+  try {
+    execFileSync("pdftoppm", ["-v"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+/**
+ * Ink statistics for one rendered page, via poppler's greymap output.
+ *
+ * PGM is trivial to parse, so this needs no image library, and it measures the
+ * property that actually matters: that something legible is on the page. A page
+ * count alone happily passed while every tile was painted solid black.
+ * Returns null when poppler is unavailable, so the suite still runs without it.
+ */
+function inkStats(bytes, pageNumber = 1) {
+  if (!havePoppler) return null;
+  try {
+    const dir = mkdtempSync(join(tmpdir(), "qf-ink-"));
+    const pdf = join(dir, "page.pdf");
+    writeBytes(pdf, Buffer.from(bytes));
+    execFileSync("pdftoppm", ["-gray", "-r", "24", "-f", String(pageNumber), "-l", String(pageNumber), pdf, join(dir, "out")]);
+    const raw = readBytes(join(dir, `out-${pageNumber}.pgm`));
+
+    // P5 header: magic, width, height, maxval - then binary samples.
+    let offset = 0;
+    const token = () => {
+      while (raw[offset] === 0x20 || raw[offset] === 0x0a || raw[offset] === 0x0d || raw[offset] === 0x09) offset++;
+      if (raw[offset] === 0x23) {
+        while (raw[offset] !== 0x0a) offset++;
+        return token();
+      }
+      let value = "";
+      while (offset < raw.length && ![0x20, 0x0a, 0x0d, 0x09].includes(raw[offset])) value += String.fromCharCode(raw[offset++]);
+      return value;
+    };
+    if (token() !== "P5") return null;
+    token();
+    token();
+    token();
+    offset++;
+
+    const pixels = raw.subarray(offset);
+    let sum = 0;
+    let dark = 0;
+    for (const value of pixels) {
+      sum += value;
+      if (value < 40) dark += 1;
+    }
+    return { mean: sum / pixels.length, darkFraction: dark / pixels.length };
+  } catch {
+    return null;
+  }
+}
 
 const file = process.argv[2] ?? "Head neck 4.pdf";
 const standardFontDataUrl = fileURLToPath(new URL("../node_modules/pdfjs-dist/standard_fonts/", import.meta.url));
@@ -25,14 +89,27 @@ const ok = (label, cond, detail = "") => {
   else { failures++; console.log(`  FAIL ${label}${detail ? ` — ${detail}` : ""}`); }
 };
 
-const data = new Uint8Array(readFileSync(file));
-const task = pdfjs.getDocument({ data });
+const fileBytes = new Uint8Array(readFileSync(file));
+const data = fileBytes.slice();
+const task = pdfjs.getDocument({ data: fileBytes.slice() });
 const doc = await task.promise;
 const sourcePages = doc.numPages;
 const parsed = segment(buildRows(await extractPages(doc)));
 await task.destroy();
 
-const paper = { ...makePaper(file.replace(/\.pdf$/i, ""), parsed, sourcePages), filter: defaultFilter({ questions: parsed.questions }) };
+const paper = {
+  id: "paper-1",
+  name: file.replace(/\.pdf$/i, ""),
+  header: parsed.header,
+  questions: parsed.questions,
+  prose: parsed.prose,
+  // One run covering the whole document, as classification would produce for a
+  // uniform question paper.
+  runs: [{ from: 1, to: sourcePages, mode: "questions", detected: "questions" }],
+  sourcePageCount: sourcePages,
+  source: data,
+  filter: defaultFilter({ questions: parsed.questions }),
+};
 const papers = [paper];
 const S = (o) => ({ ...DEFAULT_SETTINGS, ...o });
 
@@ -181,6 +258,90 @@ console.log("\ntiming");
   ok("autofit under 150ms", fitMs < 150, `${fitMs.toFixed(1)}ms`);
 }
 
+console.log("\nN-up tiling");
+for (const nUp of [1, 2, 4, 6, 9]) {
+  const bytes = await tile([{ source: data.slice(), from: 1, to: sourcePages }], S({ nUp }));
+  const doc = await PDFDocument.load(bytes);
+  const expected = Math.ceil(sourcePages / nUp);
+  const grid = gridFor(nUp, 595.28, 841.89);
+  ok(
+    `${nUp}-up (${grid.columns}x${grid.rows}): ${sourcePages} source pages -> ${doc.getPageCount()} sheets`,
+    doc.getPageCount() === expected,
+    `expected ${expected}`,
+  );
+  ok(`  ...and the grid holds at least ${nUp} cells`, grid.columns * grid.rows >= nUp);
+}
+
+{
+  const bytes = await tile([{ source: data.slice(), from: 3, to: 6 }], S({ nUp: 2 }));
+  const doc = await PDFDocument.load(bytes);
+  ok("a page range tiles only that range", doc.getPageCount() === 2, `${doc.getPageCount()} sheets`);
+}
+
+// Tiles must be VISIBLE, not merely counted. pdf-lib fills a rectangle solid
+// black when neither `color` nor `borderColor` is given, so the frame once
+// painted over every tile while all the page-count assertions stayed green.
+console.log("\ntiles are actually legible");
+if (!havePoppler) {
+  console.log("  --   skipped: poppler (pdftoppm) not installed");
+} else {
+  for (const tileBorder of [true, false]) {
+    const bytes = await tile([{ source: data.slice(), from: 1, to: 4 }], S({ nUp: 4, tileBorder }));
+    const ink = inkStats(bytes);
+    ok(
+      `4-up with border=${tileBorder}: page is mostly light (mean ${ink?.mean.toFixed(0)})`,
+      ink !== null && ink.mean > 200,
+      JSON.stringify(ink),
+    );
+    ok(
+      `4-up with border=${tileBorder}: not a solid block (dark ${((ink?.darkFraction ?? 1) * 100).toFixed(1)}%)`,
+      ink !== null && ink.darkFraction < 0.2,
+      JSON.stringify(ink),
+    );
+    ok(
+      `4-up with border=${tileBorder}: has some ink, i.e. is not blank`,
+      ink !== null && ink.mean < 254,
+      JSON.stringify(ink),
+    );
+  }
+
+  const textBytes = new Uint8Array(layout(papers, DEFAULT_SETTINGS).doc.output("arraybuffer"));
+  const textInk = inkStats(textBytes);
+  ok(
+    `re-flowed text page carries ink (mean ${textInk?.mean.toFixed(0)})`,
+    textInk !== null && textInk.mean > 150 && textInk.mean < 253,
+    JSON.stringify(textInk),
+  );
+}
+
+console.log("\nassembly of mixed runs");
+{
+  const mixed = [{
+    ...paper,
+    runs: [
+      { from: 1, to: 5, mode: "questions", detected: "questions" },
+      { from: 6, to: 10, mode: "tile", detected: "tile" },
+    ],
+  }];
+  const result = await assemble(mixed, S({ nUp: 4 }));
+  const doc = await PDFDocument.load(result.bytes);
+  const tilePages = Math.ceil(5 / 4);
+  ok(
+    `questions(1-5) + tile(6-10) -> ${result.pageCount} pages from parts ${JSON.stringify(result.parts.map((p) => `${p.kind}:${p.pages}`))}`,
+    result.pageCount === doc.getPageCount(),
+  );
+  ok("both a text part and a tile part are present", result.parts.length === 2 && result.parts.some((p) => p.kind === "text") && result.parts.some((p) => p.kind === "tile"));
+  ok("assembled page count is the sum of its parts", result.pageCount === result.parts.reduce((s, p) => s + p.pages, 0));
+  ok(`tile part is ceil(5/4)=${tilePages} sheets`, result.parts.find((p) => p.kind === "tile").pages === tilePages);
+  ok("only the questions run contributes questions", result.questionCount > 0 && result.questionCount < 50, String(result.questionCount));
+}
+
+{
+  const skipped = [{ ...paper, runs: [{ from: 1, to: 10, mode: "skip", detected: "questions" }] }];
+  const result = await assemble(skipped, DEFAULT_SETTINGS);
+  ok("a skipped run yields a valid empty document", result.pageCount === 1 && result.questionCount === 0);
+}
+
 if (outDir) {
   for (const [name, cfg] of [
     ["1col-lines", { columns: 1 }],
@@ -192,6 +353,11 @@ if (outDir) {
     const out = `${outDir}/${name}.pdf`;
     writeFileSync(out, Buffer.from(r.doc.output("arraybuffer")));
     console.log(`  wrote ${out} (${r.pageCount}p)`);
+  }
+  for (const nUp of [2, 4]) {
+    const bytes = await tile([{ source: data.slice(), from: 1, to: sourcePages }], S({ nUp }));
+    writeFileSync(`${outDir}/tile-${nUp}up.pdf`, Buffer.from(bytes));
+    console.log(`  wrote ${outDir}/tile-${nUp}up.pdf`);
   }
 }
 

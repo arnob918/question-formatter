@@ -1,12 +1,28 @@
 # Question Formatter
 
-Re-flows exam question papers into far fewer pages so they are cheap to print, without changing a
-word of the content. Everything runs in the browser — no upload leaves the device.
+Re-flows PDFs into far fewer pages so they are cheap to print, without losing content. Everything
+runs in the browser — no upload leaves the device.
 
-A typical 50-question paper that prints on **10 pages** comes out at **3 pages** in two columns, or
-**2 pages** in three columns with run-on options.
+| Source | Result |
+|---|---|
+| 50-question paper, 10 pages | **3 pages** in two columns, **2** in three columns with run-on options |
+| Open-ended paper whose content is diagrams, 5 pages | **2 pages**, figures carried through |
+| Merged study pack: questions + slides + photos, 388 pages | **97 pages** |
 
-## Why the original is so long
+It handles three shapes of document, choosing per range of pages:
+
+- **Questions** — numbered questions are re-flowed into narrow columns. Conventions are detected,
+  not assumed: `(1 of 50 )`, `Q 1:`, `1.`, `Question 1`; options `a)`, `(a)`, `A.`, roman; answers
+  `Correct Ans : X`, `Ans: X`, `Key: X`; a right-hand true/false column; or no options at all.
+- **Notes and prose** — paragraphs and headings re-flowed into columns.
+- **Tiled pages** — slides, scans and photographs, where there is no useful text to re-flow, are
+  shrunk and laid out N-up on each sheet. This works on any PDF because it never parses anything,
+  and it keeps figures exactly. Scanned text is *not* recognised, so it stays unsearchable.
+
+Detection is a proposal, not a verdict: every page range shows the mode it picked and can be
+changed to any of the four (including leaving it out).
+
+## Why a question paper is so long to begin with
 
 Measured from a real source paper:
 
@@ -21,7 +37,7 @@ stays sharp vector type at whatever size you choose.
 
 ## Using it
 
-1. Upload one or more question papers.
+1. Upload one or more PDFs.
 2. Drag **Columns** and **Font size**. The preview is the actual output PDF, re-rendered live.
 3. **Download**.
 
@@ -41,17 +57,19 @@ stay usable with the preview still visible.
 | **Heading** | your own title, or reprint any part of the original masthead |
 | **Questions** | filter by number range and by type (true/false vs single-best-answer) |
 | **Several papers** | merge into one booklet, with per-paper headings and optional renumbering |
+| **Page ranges** | a mode per detected range: questions, prose, tiled, or left out |
+| **Tiled pages** | 1–9 original pages per sheet, with optional outlines |
 
 Appearance settings persist in the browser; the per-file question filters belong to the upload.
 
-## Supported format
+## Limits
 
-Papers in the EDUDENT layout: `(1 of 50 )` question markers, options `a)`–`e)`, a right-hand `T`/`F`
-column on true/false questions, and `Correct Ans : X` on single-best-answer questions. English text,
-no images.
+English text. No OCR — a scanned page is tiled as an image, so its text is neither re-flowed nor
+searchable. There is no per-question editor, so when a document is read wrongly the recourse is the
+mode control on its page range.
 
-There is no manual correction step, so `pnpm verify:parse` is what guards against a silent
-mis-parse. Run it against any new paper you are unsure of.
+`pnpm verify:parse` guards the original paper format against regressions and `pnpm verify:generic`
+covers convention detection; run either against a new paper you are unsure of.
 
 ## Development
 
@@ -72,9 +90,11 @@ stopping to ask.
 ### Verification
 
 ```bash
-pnpm verify                          # typecheck + both suites, needs a sample paper
-pnpm verify:parse  "paper.pdf"
-pnpm verify:layout "paper.pdf" --write ./out
+pnpm verify                          # typecheck + all three suites
+pnpm verify:parse   "paper.pdf"
+pnpm verify:layout  "paper.pdf" --write ./out
+pnpm verify:generic                  # synthetic only
+pnpm verify:generic a.pdf b.pdf      # plus real documents
 ```
 
 The scripts import the app's own TypeScript modules directly (via Node's type stripping and a small
@@ -91,31 +111,61 @@ resolve hook in `scripts/`), so they exercise exactly the code that ships rather
   a **content-preservation round trip** — it re-extracts the generated PDF and checks that every
   stem, every option, every answer and all 125 T/F markers survived.
 
-`--write` also emits sample PDFs so you can look at them.
+- **`verify:generic`** covers the generic path with synthetic inputs that need no files: which
+  convention wins on each style of paper, that a numbered list or a table of contents is **not**
+  read as questions, that the true/false column is found by position on both Letter and A4, that a
+  two-column source is split at its gutter rather than welded across it, and how each kind of page
+  is classified. Any PDFs passed as arguments are additionally reported on, so real papers can be
+  checked without committing anything private.
+
+`--write` also emits sample PDFs, including tiled ones, so you can look at them.
+
+Figure extraction needs a canvas, so it is covered by a browser test rather than these scripts.
 
 ## How it works
 
 ```
-lib/pdf/extract.ts   pdf.js text runs -> positioned items
-lib/pdf/rows.ts      items -> visual lines, split into body text and T/F marker
-lib/pdf/segment.ts   lines -> header fields + questions
-lib/render/measure.ts   size-independent text width cache + word wrap
-lib/render/layout.ts    pure: (papers, settings) -> jsPDF document + page count
-lib/render/autofit.ts   binary search over font size for a target page count
+lib/pdf/extract.ts    pdf.js text runs -> positioned items
+lib/pdf/columns.ts    gutter detection, so a two-column source is not welded
+lib/pdf/rows.ts       items -> visual lines, split into body text and T/F marker
+lib/pdf/profiles.ts   which numbering/option/answer conventions this paper uses
+lib/pdf/segment.ts    lines -> header fields + questions + prose
+lib/pdf/classify.ts   per-page features -> a mode per range of pages
+lib/pdf/images.ts     figures, by cropping the gaps between text (browser only)
+lib/render/measure.ts size-independent text width cache + word wrap
+lib/render/layout.ts  pure: (sections, settings) -> jsPDF document + page count
+lib/render/tile.ts    original pages embedded N-up, via pdf-lib
+lib/render/assemble.ts   text and tile chunks concatenated into one document
+lib/render/autofit.ts    binary search over font size for a target page count
 ```
 
-Two decisions carry most of the design:
+A few decisions carry most of the design:
 
-**Parsing works from coordinates, not reconstructed lines.** Every `T`/`F` marker sits at exactly
-x=529.5 while the widest body run starts at x=273.7, so a threshold at x=450 separates them with a
-large margin. Line-based extraction gets this paper wrong in several places; coordinates do not.
-Markers attach to whichever option is open in reading order rather than by matching y, because a
-wrapped option's marker is centred between its two lines and matches neither.
+**Parsing works from coordinates, not reconstructed lines.** Line-based extraction gets these
+papers wrong in several places; coordinates do not. The true/false column finds itself — bare `T`/`F`
+runs that cluster tightly, well right of where body text starts — rather than sitting at a constant,
+which was silently Letter-only and would have put A4 body text past the threshold. Markers attach to
+whichever option is open in reading order rather than by matching y, because a wrapped option's
+marker is centred between its two lines and matches neither.
+
+**Conventions are scored, not assumed.** A bare `1.` is both a question marker and an ordinary
+numbered list, so a candidate pattern only wins if the numbers it captures actually run in sequence,
+and a longer run is required when no option list corroborates them.
+
+**Figures are cropped, not decoded.** Reading placements out of the operator list means tracking the
+transform stack through soft masks, image masks and page rotation. Cropping the vertical gaps
+between text on a rendered page needs none of that — whatever the source did to draw the figure, the
+pixels are already right — and gaps that turn out to be blank are simply discarded. A figure is never
+drawn larger than it was in the source, and never given more than part of a column.
 
 **The layout engine is a pure function.** No DOM, no React. That is what makes autofit affordable —
 it runs a full layout per probe — and it is what the verification scripts drive directly. Autofit
 skips drawing entirely (`measureOnly`), since `doc.text` dominates a pass and only the page count is
 needed.
+
+**Tiling did not require rewriting the layout engine.** jsPDF cannot embed PDF pages, so tiles go
+through pdf-lib; each range emits its own chunk and the chunks are concatenated in order. Autofit
+budgets for tiled pages first, since no font size changes how many sheets embedded originals need.
 
 **The preview is the generated PDF**, rendered back to canvas with pdf.js, rather than an HTML
 imitation of it. What you see cannot drift from what you download.

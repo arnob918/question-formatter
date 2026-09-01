@@ -27,7 +27,11 @@ export async function extractPages(doc: PdfTextSource): Promise<RawItem[][]> {
       if (typeof str !== "string") continue;
       const transform = raw.transform;
       if (!Array.isArray(transform) || transform.length < 6) continue;
-      items.push({ str, x: Number(transform[4]), y: Number(transform[5]) });
+      const width = typeof raw.width === "number" ? raw.width : 0;
+      // transform[3] is the vertical scale, i.e. the rendered font size; it is
+      // what distinguishes a heading from body text.
+      const size = Math.abs(Number(transform[3])) || (typeof raw.height === "number" ? raw.height : 0);
+      items.push({ str, x: Number(transform[4]), y: Number(transform[5]), width, size });
     }
 
     pages.push(items);

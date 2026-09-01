@@ -2,14 +2,15 @@ import { jsPDF } from "jspdf";
 import {
   MARGINS,
   PAGE_SIZES,
+  filteredProse,
   filteredQuestions,
   type LoadedPaper,
   type Settings,
 } from "../settings";
-import type { Question } from "../types";
+import type { ImageBlock, ProseBlock, Question } from "../types";
 import { TextMeasurer, wrapText, type FontSpec } from "./measure";
 
-/** One drawable text line, already wrapped to its column. */
+/** One drawable line: either text, or a figure occupying the column width. */
 interface Line {
   text: string;
   /** x offset from the column's left edge. */
@@ -20,9 +21,13 @@ interface Line {
   marker?: string;
   /** Vertical advance after drawing this line. */
   height: number;
+  /** When present this line is a figure rather than text. */
+  image?: ImageBlock;
+  drawWidth?: number;
+  drawHeight?: number;
 }
 
-/** A unit the flow tries to keep intact: one question, or one paper heading. */
+/** A unit the flow tries to keep intact: a question, a paragraph, a heading. */
 interface Block {
   lines: Line[];
   height: number;
@@ -45,12 +50,39 @@ export interface LayoutOptions {
   measureOnly?: boolean;
 }
 
+/** One paper's worth of re-flowable content. */
+export interface TextSection {
+  heading?: string;
+  questions: Question[];
+  prose: ProseBlock[];
+}
+
 const HAIRLINE = 0.3;
 
+/**
+ * Build sections from the papers' runs, then lay them out.
+ *
+ * Kept as the entry point taking papers so callers and the verification suites
+ * are unaffected by sections existing.
+ */
 export function layout(
   papers: LoadedPaper[],
   settings: Settings,
   options: LayoutOptions = {},
+): LayoutResult {
+  const sections: TextSection[] = papers.map((paper) => ({
+    heading: settings.showPaperHeadings && papers.length > 1 ? paper.name : undefined,
+    questions: filteredQuestions(paper),
+    prose: filteredProse(paper),
+  }));
+  return layoutSections(sections, settings, options, papers[0]);
+}
+
+export function layoutSections(
+  sections: TextSection[],
+  settings: Settings,
+  options: LayoutOptions = {},
+  headerSource?: LoadedPaper,
 ): LayoutResult {
   const measureOnly = options.measureOnly === true;
   const size = PAGE_SIZES[settings.paper];
@@ -63,12 +95,15 @@ export function layout(
   const colWidth = (size.width - 2 * margin - (columns - 1) * gutter) / columns;
   const lineHeight = settings.fontSize * settings.lineSpacing;
   const contentBottom = size.height - margin;
+  // A figure may take at most this share of a column, so text can still follow
+  // it rather than being pushed to the next column.
+  const maxImageHeight = (size.height - 2 * margin) * 0.55;
 
   // --- Measurement phase ----------------------------------------------------
   // All measuring happens before any drawing, because measuring changes the
   // document's current font.
 
-  const mastheadLines = buildMasthead(measurer, papers, settings, size.width - 2 * margin);
+  const mastheadLines = buildMasthead(measurer, headerSource, settings, size.width - 2 * margin);
   const mastheadHeight = mastheadLines.reduce((sum, l) => sum + l.height, 0);
   const firstPageTop = margin + (mastheadHeight > 0 ? mastheadHeight + lineHeight * 0.6 : 0);
 
@@ -76,19 +111,24 @@ export function layout(
   let questionCount = 0;
   let runningNumber = 0;
 
-  for (const paper of papers) {
-    const questions = filteredQuestions(paper);
-    if (questions.length === 0) continue;
+  for (const section of sections) {
+    if (section.questions.length === 0 && section.prose.length === 0) continue;
 
-    if (settings.showPaperHeadings && papers.length > 1) {
-      blocks.push(buildPaperHeading(measurer, paper.name, settings, colWidth, lineHeight));
+    if (section.heading) {
+      blocks.push(buildPaperHeading(measurer, section.heading, settings, colWidth, lineHeight));
     }
 
-    for (const question of questions) {
+    for (const question of section.questions) {
       runningNumber += 1;
       questionCount += 1;
       const label = settings.continuousNumbering ? runningNumber : question.number;
-      blocks.push(buildQuestion(measurer, question, label, settings, colWidth, lineHeight));
+      blocks.push(
+        buildQuestion(measurer, question, label, settings, colWidth, lineHeight, maxImageHeight),
+      );
+    }
+
+    for (const paragraph of section.prose) {
+      blocks.push(buildProse(measurer, paragraph, settings, colWidth, lineHeight, maxImageHeight));
     }
   }
 
@@ -146,6 +186,22 @@ export function layout(
 
     for (const line of block.lines) {
       if (line.height > spaceLeft()) advanceColumn();
+
+      if (line.image) {
+        if (!measureOnly) {
+          doc.addImage(
+            line.image.dataUrl,
+            "JPEG",
+            columnX() + line.indent,
+            y,
+            line.drawWidth ?? colWidth,
+            line.drawHeight ?? 0,
+          );
+        }
+        y += line.height;
+        continue;
+      }
+
       y += line.size;
       if (!measureOnly) {
         applyFont(line.bold, line.size);
@@ -178,9 +234,41 @@ function linesThatFit(block: Block, available: number): number {
   return count;
 }
 
+/**
+ * Place a figure in a column.
+ *
+ * Two ceilings matter. A figure is never drawn larger than it was in the
+ * source, because enlarging it only blurs it while consuming the page the whole
+ * tool exists to save. And it is never allowed more than part of a column,
+ * because a block taller than the space left strands everything below it.
+ */
+function imageLine(image: ImageBlock, colWidth: number, maxHeight: number, gap: number): Line {
+  const aspect = image.height / Math.max(1, image.width);
+  const naturalWidth = image.ptWidth > 0 ? image.ptWidth : colWidth;
+
+  let drawWidth = Math.min(colWidth, naturalWidth);
+  let drawHeight = drawWidth * aspect;
+  if (drawHeight > maxHeight) {
+    drawHeight = maxHeight;
+    drawWidth = maxHeight / Math.max(0.0001, aspect);
+  }
+
+  return {
+    text: "",
+    // Centre a figure narrower than its column.
+    indent: Math.max(0, (colWidth - drawWidth) / 2),
+    bold: false,
+    size: 0,
+    height: drawHeight + gap,
+    image,
+    drawWidth,
+    drawHeight,
+  };
+}
+
 function buildMasthead(
   measurer: TextMeasurer,
-  papers: LoadedPaper[],
+  paper: LoadedPaper | undefined,
   settings: Settings,
   width: number,
 ): Line[] {
@@ -196,9 +284,7 @@ function buildMasthead(
   const title = settings.customTitle.trim();
   if (title) push(title, true, Math.min(settings.fontSize * 1.7, 16));
 
-  // Detected fields come from the first paper; when several papers are merged
-  // their individual identity moves to the inline per-paper headings.
-  const header = papers[0]?.header;
+  const header = paper?.header;
   if (header) {
     if (settings.showCentre) for (const l of header.centre) push(l, true, settings.fontSize * 1.15);
     if (settings.showExam && header.exam) push(`Exam: ${header.exam}`, false, settings.fontSize);
@@ -230,6 +316,46 @@ function buildPaperHeading(
   return { lines, height, ruleAfter: true, gapAfter: lineHeight * 0.7 };
 }
 
+function buildProse(
+  measurer: TextMeasurer,
+  paragraph: ProseBlock,
+  settings: Settings,
+  colWidth: number,
+  lineHeight: number,
+  maxImageHeight: number,
+): Block {
+  const isHeading = paragraph.kind === "heading";
+  const pt = isHeading ? settings.fontSize * 1.12 : settings.fontSize;
+  const font: FontSpec = { family: settings.fontFamily, bold: isHeading, size: pt };
+  const lines: Line[] = [];
+
+  if (paragraph.text) {
+    for (const text of wrapText(measurer, paragraph.text, font, colWidth, colWidth)) {
+      lines.push({
+        text,
+        indent: 0,
+        bold: isHeading,
+        size: pt,
+        height: pt * settings.lineSpacing,
+      });
+    }
+  }
+
+  for (const image of paragraph.images ?? []) {
+    lines.push(imageLine(image, colWidth, maxImageHeight, lineHeight * 0.3));
+  }
+
+  const height = lines.reduce((s, l) => s + l.height, 0);
+  return {
+    lines,
+    height,
+    // Prose is separated by space, not rules: a rule between every paragraph
+    // would be noise rather than structure.
+    ruleAfter: false,
+    gapAfter: isHeading ? lineHeight * 0.35 : lineHeight * 0.5,
+  };
+}
+
 function buildQuestion(
   measurer: TextMeasurer,
   question: Question,
@@ -237,6 +363,7 @@ function buildQuestion(
   settings: Settings,
   colWidth: number,
   lineHeight: number,
+  maxImageHeight: number,
 ): Block {
   const pt = settings.fontSize;
   const bold: FontSpec = { family: settings.fontFamily, bold: true, size: pt };
@@ -304,6 +431,11 @@ function buildQuestion(
         height: pt * settings.lineSpacing,
       });
     }
+  }
+
+  // Figures belonging to this question follow its text.
+  for (const image of question.images ?? []) {
+    lines.push(imageLine(image, colWidth, maxImageHeight, lineHeight * 0.3));
   }
 
   const height = lines.reduce((s, l) => s + l.height, 0);

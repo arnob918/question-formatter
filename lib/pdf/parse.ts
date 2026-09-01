@@ -1,9 +1,11 @@
 "use client";
 
-import type { Paper } from "../types";
+import type { ImageBlock, Paper } from "../types";
+import { classify, type PageFeatures } from "./classify";
 import { extractPages } from "./extract";
-import { buildRows } from "./rows";
-import { makePaper, segment } from "./segment";
+import { extractFigures, type Figure } from "./images";
+import { buildRows, type RawItem, type Row } from "./rows";
+import { segment } from "./segment";
 
 type PdfjsModule = typeof import("pdfjs-dist");
 
@@ -35,9 +37,12 @@ export class ParseError extends Error {}
  * first 1024 bytes rather than strictly at offset 0.
  */
 function hasPdfSignature(head: Uint8Array): boolean {
-  const text = new TextDecoder("latin1").decode(head);
-  return text.includes("%PDF-");
+  return new TextDecoder("latin1").decode(head).includes("%PDF-");
 }
+
+/** Pages beyond this are classified but never scanned for figures. */
+const MAX_FIGURE_PAGES = 40;
+let paperSeq = 0;
 
 /** Parse one uploaded PDF into a structured paper. */
 export async function parsePdf(file: File): Promise<Paper> {
@@ -51,11 +56,11 @@ export async function parsePdf(file: File): Promise<Paper> {
   }
 
   const pdfjs = await loadPdfjs();
-  const data = new Uint8Array(await file.arrayBuffer());
+  const source = new Uint8Array(await file.arrayBuffer());
 
-  // getDocument returns the loading task; `destroy()` lives there, not on the
-  // document proxy, and releases the worker for this file.
-  const task = pdfjs.getDocument({ data });
+  // pdf.js takes ownership of the buffer it is given, so it gets a copy and the
+  // original survives for N-up page embedding.
+  const task = pdfjs.getDocument({ data: source.slice() });
 
   let doc;
   try {
@@ -67,16 +72,143 @@ export async function parsePdf(file: File): Promise<Paper> {
 
   try {
     const pages = await extractPages(doc);
-    const result = segment(buildRows(pages));
+    const pageWidths = await readPageWidths(doc);
 
-    if (result.questions.length === 0) {
-      throw new ParseError(
-        `No questions found in "${file.name}". This tool expects the "(1 of 50 )" question format.`,
-      );
+    // A first pass without figures establishes the conventions and the page
+    // classification; only then is it known which pages are worth scanning.
+    const plainRows = buildRows(pages, { pageWidths });
+    const firstPass = segment(plainRows);
+
+    const features = buildFeatures(pages, plainRows, firstPass.profile?.question?.re ?? null, doc.numPages);
+    const runs = classify(features);
+
+    const figures = await collectFigures(doc, plainRows, runs);
+    const rows = figures.length > 0 ? spliceFigures(plainRows, figures) : plainRows;
+    const result = figures.length > 0 ? segment(rows) : firstPass;
+
+    if (result.questions.length === 0 && result.prose.length === 0 && !runs.some((r) => r.mode === "tile")) {
+      throw new ParseError(`Nothing could be read from "${file.name}".`);
     }
 
-    return makePaper(file.name.replace(/\.pdf$/i, ""), result, doc.numPages);
+    paperSeq += 1;
+    return {
+      id: `paper-${paperSeq}`,
+      name: file.name.replace(/\.pdf$/i, "") || "Untitled",
+      header: result.header,
+      questions: result.questions,
+      prose: result.prose,
+      runs,
+      sourcePageCount: doc.numPages,
+      source,
+    };
   } finally {
     void task.destroy();
   }
+}
+
+async function readPageWidths(doc: { numPages: number; getPage(n: number): Promise<unknown> }) {
+  const widths: number[] = [];
+  for (let n = 1; n <= doc.numPages; n++) {
+    const page = (await doc.getPage(n)) as { getViewport(p: { scale: number }): { width: number } };
+    widths.push(page.getViewport({ scale: 1 }).width);
+  }
+  return widths;
+}
+
+function buildFeatures(
+  pages: RawItem[][],
+  rows: Row[],
+  questionRe: RegExp | null,
+  pageCount: number,
+): PageFeatures[] {
+  const features: PageFeatures[] = [];
+  for (let page = 1; page <= pageCount; page++) {
+    const items = pages[page - 1] ?? [];
+    const textChars = items.reduce((sum, it) => sum + it.str.trim().length, 0);
+    const questionMarkers = questionRe
+      ? rows.filter((r) => r.page === page && questionRe.test(r.text)).length
+      : 0;
+    const sizes = items.map((it) => it.size ?? 0).filter((v) => v > 0).sort((a, b) => a - b);
+    features.push({
+      page,
+      textChars,
+      questionMarkers,
+      medianTextSize: sizes.length > 0 ? sizes[Math.floor(sizes.length / 2)] : 0,
+    });
+  }
+  return features;
+}
+
+/** Scan only the pages whose output will actually contain text. */
+async function collectFigures(
+  doc: { getPage(n: number): Promise<unknown> },
+  rows: Row[],
+  runs: Array<{ from: number; to: number; mode: string }>,
+): Promise<Figure[]> {
+  const wanted: number[] = [];
+  for (const run of runs) {
+    if (run.mode !== "questions" && run.mode !== "prose") continue;
+    for (let p = run.from; p <= run.to && wanted.length < MAX_FIGURE_PAGES; p++) wanted.push(p);
+  }
+  if (wanted.length === 0) return [];
+
+  const figures: Figure[] = [];
+  for (const pageNumber of wanted) {
+    const lines = rows
+      .filter((r) => r.page === pageNumber && r.text !== "")
+      .map((r) => ({ y: r.y, size: r.size || 10 }));
+    try {
+      const page = (await doc.getPage(pageNumber)) as Parameters<typeof extractFigures>[0];
+      figures.push(...(await extractFigures(page, pageNumber, lines)));
+    } catch {
+      // A page whose figures cannot be rendered simply contributes none.
+    }
+  }
+  return figures;
+}
+
+/**
+ * Insert figures into the row stream at their reading position, so segmentation
+ * attaches each to the element that was open where the figure appeared.
+ */
+function spliceFigures(rows: Row[], figures: Figure[]): Row[] {
+  const byPage = new Map<number, Figure[]>();
+  for (const figure of figures) {
+    const list = byPage.get(figure.page) ?? [];
+    list.push(figure);
+    byPage.set(figure.page, list);
+  }
+
+  const out: Row[] = [];
+  let index = 0;
+
+  while (index < rows.length) {
+    const row = rows[index];
+    const pending = byPage.get(row.page);
+
+    // Figures that precede all text on this page.
+    if (pending && (index === 0 || rows[index - 1].page !== row.page)) {
+      for (const figure of pending.filter((f) => f.afterY === Number.POSITIVE_INFINITY)) {
+        out.push(imageRow(row.page, row.y + 1, figure.block));
+      }
+    }
+
+    out.push(row);
+
+    if (pending) {
+      for (const figure of pending) {
+        if (figure.afterY === Number.POSITIVE_INFINITY) continue;
+        if (Math.abs(figure.afterY - row.y) < 0.01) {
+          out.push(imageRow(row.page, row.y - 0.5, figure.block));
+        }
+      }
+    }
+    index += 1;
+  }
+
+  return out;
+}
+
+function imageRow(page: number, y: number, image: ImageBlock): Row {
+  return { page, y, x: 0, text: "", size: 0, image };
 }

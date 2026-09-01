@@ -1,4 +1,4 @@
-import type { Paper } from "./types";
+import type { Paper, ProseBlock, Question, Run } from "./types";
 
 export type OptionLayout = "lines" | "runon";
 export type PaperSize = "a4" | "letter";
@@ -28,6 +28,11 @@ export interface Settings {
   showPaperHeadings: boolean;
   continuousNumbering: boolean;
 
+  /** Original pages per output sheet in tile mode. */
+  nUp: number;
+  /** Draw a hairline frame around each tile, which helps at 6-up and beyond. */
+  tileBorder: boolean;
+
   targetPages: number;
 }
 
@@ -37,6 +42,8 @@ export interface PaperFilter {
   to: number;
   includeTf: boolean;
   includeMcq: boolean;
+  /** Questions with no options at all, e.g. "Q 1: Define frame with diagram." */
+  includeOpen: boolean;
 }
 
 export interface LoadedPaper extends Paper {
@@ -76,6 +83,9 @@ export const DEFAULT_SETTINGS: Settings = {
   showPaperHeadings: true,
   continuousNumbering: false,
 
+  nUp: 4,
+  tileBorder: true,
+
   targetPages: 2,
 };
 
@@ -91,21 +101,44 @@ export function fontSizeLabel(pt: number): string {
 export function defaultFilter(paper: Paper): PaperFilter {
   const numbers = paper.questions.map((q) => q.number);
   return {
-    from: Math.min(...numbers),
-    to: Math.max(...numbers),
+    from: numbers.length > 0 ? Math.min(...numbers) : 1,
+    to: numbers.length > 0 ? Math.max(...numbers) : 1,
     includeTf: true,
     includeMcq: true,
+    includeOpen: true,
   };
 }
 
-/** Questions of one paper after its filter is applied. */
-export function filteredQuestions(paper: LoadedPaper) {
+function kindIncluded(kind: Question["kind"], filter: PaperFilter): boolean {
+  if (kind === "tf") return filter.includeTf;
+  if (kind === "mcq") return filter.includeMcq;
+  return filter.includeOpen;
+}
+
+/** Runs the user has left in a mode that produces re-flowed text. */
+export function textRuns(paper: LoadedPaper): Run[] {
+  return paper.runs.filter((r) => r.mode === "questions" || r.mode === "prose");
+}
+
+/** Questions of one paper after its filter and its runs are applied. */
+export function filteredQuestions(paper: LoadedPaper): Question[] {
+  const runs = paper.runs.filter((r) => r.mode === "questions");
   return paper.questions.filter(
     (q) =>
       q.number >= paper.filter.from &&
       q.number <= paper.filter.to &&
-      (q.kind === "tf" ? paper.filter.includeTf : paper.filter.includeMcq),
+      kindIncluded(q.kind, paper.filter) &&
+      // A paper with no runs at all (nothing classified) still shows its
+      // questions; otherwise the question must fall inside a questions run.
+      (paper.runs.length === 0 || runs.some((r) => q.page >= r.from && q.page <= r.to)),
   );
+}
+
+/** Prose blocks of one paper that fall inside a run left in prose mode. */
+export function filteredProse(paper: LoadedPaper): ProseBlock[] {
+  const runs = paper.runs.filter((r) => r.mode === "prose");
+  if (runs.length === 0) return [];
+  return paper.prose.filter((b) => runs.some((r) => b.page >= r.from && b.page <= r.to));
 }
 
 const STORAGE_KEY = "question-formatter:settings:v1";

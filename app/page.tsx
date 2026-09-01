@@ -17,7 +17,8 @@ import {
   type Settings,
 } from "../lib/settings";
 import { autofit } from "../lib/render/autofit";
-import { layout } from "../lib/render/layout";
+import { assemble } from "../lib/render/assemble";
+import type { RunMode } from "../lib/types";
 
 /** Settings changes are coalesced so dragging a slider stays smooth. */
 const PREVIEW_DEBOUNCE_MS = 150;
@@ -33,6 +34,7 @@ export default function Page() {
   const [zoomIndex, setZoomIndex] = useState(0);
   const [autofitNote, setAutofitNote] = useState<string | null>(null);
   const [sourcePages, setSourcePages] = useState(0);
+  const [parts, setParts] = useState<Array<{ kind: "text" | "tile"; pages: number }>>([]);
 
   // Restore persisted settings after mount so the server-rendered markup and
   // the first client render agree.
@@ -76,6 +78,17 @@ export default function Page() {
     setAutofitNote(null);
   }, []);
 
+  const updateRun = useCallback((paperId: string, index: number, mode: RunMode) => {
+    setPapers((prev) =>
+      prev.map((paper) =>
+        paper.id === paperId
+          ? { ...paper, runs: paper.runs.map((run, i) => (i === index ? { ...run, mode } : run)) }
+          : paper,
+      ),
+    );
+    setAutofitNote(null);
+  }, []);
+
   // --- Preview generation ---------------------------------------------------
   const [preview, setPreview] = useState<{ bytes: Uint8Array; pages: number } | null>(null);
   const [stale, setStale] = useState(false);
@@ -83,16 +96,31 @@ export default function Page() {
   useEffect(() => {
     if (papers.length === 0) {
       setPreview(null);
+      setParts([]);
       return;
     }
     setStale(true);
+    let cancelled = false;
+
     const timer = setTimeout(() => {
-      const result = layout(papers, settings);
-      const bytes = new Uint8Array(result.doc.output("arraybuffer") as ArrayBuffer);
-      setPreview({ bytes, pages: result.pageCount });
-      setStale(false);
+      void (async () => {
+        try {
+          const result = await assemble(papers, settings);
+          if (cancelled) return;
+          setPreview({ bytes: result.bytes, pages: result.pageCount });
+          setParts(result.parts);
+        } catch {
+          if (!cancelled) setError("The document could not be built. Try a different mode.");
+        } finally {
+          if (!cancelled) setStale(false);
+        }
+      })();
     }, PREVIEW_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [papers, settings]);
 
   const questionCount = useMemo(
@@ -102,14 +130,27 @@ export default function Page() {
 
   const runAutofit = useCallback(() => {
     if (papers.length === 0) return;
-    const result = autofit(papers, settings, settings.targetPages);
+
+    // Tiled pages are a fixed cost: no font size changes how many sheets the
+    // embedded originals need, so they come out of the budget first.
+    const tilePages = parts.filter((p) => p.kind === "tile").reduce((sum, p) => sum + p.pages, 0);
+    const textBudget = settings.targetPages - tilePages;
+
+    if (textBudget < 1) {
+      setAutofitNote(
+        `Tiled pages alone need ${tilePages}. Raise the target, or fit more originals per sheet.`,
+      );
+      return;
+    }
+
+    const result = autofit(papers, settings, textBudget);
     setSettings((prev) => ({ ...prev, fontSize: result.fontSize }));
     setAutofitNote(
       result.achieved
-        ? `Largest size that fits ${settings.targetPages} page${settings.targetPages === 1 ? "" : "s"}: ${result.fontSize}pt.`
-        : `Even ${result.fontSize}pt needs ${result.pageCount} pages. Try more columns, run-on options, or narrower margins.`,
+        ? `${result.fontSize}pt is the largest that fits${tilePages > 0 ? ` (${textBudget} for text + ${tilePages} tiled)` : ""}.`
+        : `Even ${result.fontSize}pt needs ${result.pageCount + tilePages} pages. Try more columns, run-on options, or narrower margins.`,
     );
-  }, [papers, settings]);
+  }, [papers, settings, parts]);
 
   const download = useCallback(() => {
     if (!preview) return;
@@ -128,6 +169,7 @@ export default function Page() {
   const reset = useCallback(() => {
     setPapers([]);
     setPreview(null);
+    setParts([]);
     setSourcePages(0);
     setError(null);
     setAutofitNote(null);
@@ -135,6 +177,14 @@ export default function Page() {
 
   const paper = PAGE_SIZES[settings.paper];
   const aspect = paper.width / paper.height;
+
+  const tilePages = parts.filter((p) => p.kind === "tile").reduce((sum, p) => sum + p.pages, 0);
+  const summary =
+    questionCount > 0
+      ? `${questionCount} question${questionCount === 1 ? "" : "s"}${tilePages > 0 ? ` · ${tilePages} tiled` : ""}`
+      : tilePages > 0
+        ? `${tilePages} tiled page${tilePages === 1 ? "" : "s"}`
+        : "re-flowed text";
 
   if (papers.length === 0) {
     return (
@@ -155,7 +205,7 @@ export default function Page() {
             <span className="text-xs text-zinc-500 dark:text-zinc-400">pages</span>
           </div>
           <div className="truncate text-xs text-zinc-500 dark:text-zinc-400">
-            {questionCount} question{questionCount === 1 ? "" : "s"}
+            {summary}
             {papers.length > 1 ? ` · ${papers.length} papers` : ` · ${papers[0].name}`}
           </div>
         </div>
@@ -207,6 +257,7 @@ export default function Page() {
         onChange={updateSettings}
         papers={papers}
         onFilterChange={updateFilter}
+        onRunChange={updateRun}
         onAutofit={runAutofit}
         autofitNote={autofitNote}
         detent={detent}

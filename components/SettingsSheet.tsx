@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { FILE_INPUT_ID } from "./Dropzone";
+import { RunList } from "./RunList";
 import { CheckboxRow } from "./controls/CheckboxRow";
 import { Segmented } from "./controls/Segmented";
 import { Slider } from "./controls/Slider";
@@ -14,6 +15,7 @@ import {
   type PaperFilter,
   type Settings,
 } from "../lib/settings";
+import type { RunMode } from "../lib/types";
 
 export type Detent = "peek" | "half" | "full";
 
@@ -22,6 +24,7 @@ interface SettingsSheetProps {
   onChange: (patch: Partial<Settings>) => void;
   papers: LoadedPaper[];
   onFilterChange: (paperId: string, patch: Partial<PaperFilter>) => void;
+  onRunChange: (paperId: string, index: number, mode: RunMode) => void;
   onAutofit: () => void;
   autofitNote: string | null;
   detent: Detent;
@@ -54,6 +57,7 @@ export function SettingsSheet(props: SettingsSheetProps) {
     d === "peek" ? PEEK_HEIGHT : d === "half" ? viewportHeight * 0.55 : viewportHeight * 0.9;
 
   const height = dragHeight ?? heightFor(detent);
+  const hasTiles = props.papers.some((paper) => paper.runs.some((run) => run.mode === "tile"));
 
   useEffect(() => {
     onHeightChange(Math.min(height, PEEK_HEIGHT));
@@ -237,15 +241,61 @@ export function SettingsSheet(props: SettingsSheetProps) {
             <HeaderToggles {...props} />
           </Group>
 
-          <Group title="Questions to include">
+          <Group title="Pages and how to treat them">
+            <p className="-mt-1 mb-1 text-xs text-zinc-500 dark:text-zinc-400">
+              Detected automatically. Change any range if the guess is wrong.
+            </p>
             {props.papers.map((paper) => (
-              <PaperFilters
+              <RunList
                 key={paper.id}
                 paper={paper}
                 showName={props.papers.length > 1}
-                onFilterChange={props.onFilterChange}
+                onRunChange={props.onRunChange}
               />
             ))}
+          </Group>
+
+          {hasTiles && (
+            <Group title="Tiled pages">
+              <Slider
+                label="Original pages per sheet"
+                value={String(settings.nUp)}
+                min={1}
+                max={9}
+                step={1}
+                current={settings.nUp}
+                onChange={(nUp) => onChange({ nUp })}
+                ticks={["1", "2", "3", "4", "5", "6", "7", "8", "9"]}
+              />
+              <CheckboxRow
+                label="Outline each tile"
+                detail="Helps tell pages apart at 6-up and beyond"
+                checked={settings.tileBorder}
+                onChange={(tileBorder) => onChange({ tileBorder })}
+              />
+              <p className="text-xs text-zinc-400 dark:text-zinc-500">
+                Tiled pages keep their original look, including diagrams and photos. Their text is
+                not re-flowed and scanned text is not recognised.
+              </p>
+            </Group>
+          )}
+
+          <Group title="Questions to include">
+            {props.papers
+              .filter((paper) => paper.questions.length > 0)
+              .map((paper) => (
+                <PaperFilters
+                  key={paper.id}
+                  paper={paper}
+                  showName={props.papers.length > 1}
+                  onFilterChange={props.onFilterChange}
+                />
+              ))}
+            {props.papers.every((paper) => paper.questions.length === 0) && (
+              <p className="text-xs text-zinc-400 dark:text-zinc-500">
+                No numbered questions were found, so there is nothing to filter here.
+              </p>
+            )}
             {props.papers.length > 1 && (
               <div className="mt-3 space-y-1 border-t border-zinc-200 pt-3 dark:border-zinc-700">
                 <CheckboxRow
@@ -355,7 +405,8 @@ function PaperFilters({
   const min = Math.min(...numbers);
   const max = Math.max(...numbers);
   const tfCount = paper.questions.filter((q) => q.kind === "tf").length;
-  const mcqCount = paper.questions.length - tfCount;
+  const mcqCount = paper.questions.filter((q) => q.kind === "mcq").length;
+  const openCount = paper.questions.filter((q) => q.kind === "open").length;
 
   return (
     <div className={showName ? "border-b border-zinc-100 pb-3 last:border-0 dark:border-zinc-800" : ""}>
@@ -376,6 +427,13 @@ function PaperFilters({
           label={`Single best answer (${mcqCount})`}
           checked={paper.filter.includeMcq}
           onChange={(includeMcq) => onFilterChange(paper.id, { includeMcq })}
+        />
+      )}
+      {openCount > 0 && (
+        <CheckboxRow
+          label={`Written answer, no options (${openCount})`}
+          checked={paper.filter.includeOpen}
+          onChange={(includeOpen) => onFilterChange(paper.id, { includeOpen })}
         />
       )}
       <div className="mt-2 flex items-center gap-2">
