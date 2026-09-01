@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { FILE_INPUT_ID } from "./Dropzone";
 import { CheckboxRow } from "./controls/CheckboxRow";
 import { Segmented } from "./controls/Segmented";
 import { Slider } from "./controls/Slider";
@@ -26,7 +27,6 @@ interface SettingsSheetProps {
   detent: Detent;
   onDetentChange: (detent: Detent) => void;
   onHeightChange: (height: number) => void;
-  onAddFiles: () => void;
   onReset: () => void;
 }
 
@@ -264,13 +264,16 @@ export function SettingsSheet(props: SettingsSheetProps) {
           </Group>
 
           <div className="flex gap-2 pt-2">
-            <button
-              type="button"
-              onClick={props.onAddFiles}
-              className="h-11 flex-1 rounded-lg border border-zinc-300 text-sm font-medium dark:border-zinc-600"
+            {/*
+              A label rather than a button: it activates the file input natively,
+              which is the only reliable way to open the picker on mobile.
+            */}
+            <label
+              htmlFor={FILE_INPUT_ID}
+              className="flex h-11 flex-1 cursor-pointer items-center justify-center rounded-lg border border-zinc-300 text-sm font-medium dark:border-zinc-600"
             >
               Add another PDF
-            </button>
+            </label>
             <button
               type="button"
               onClick={props.onReset}

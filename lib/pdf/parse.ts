@@ -26,8 +26,30 @@ export function loadPdfjs(): Promise<PdfjsModule> {
 
 export class ParseError extends Error {}
 
+/**
+ * True when the bytes carry a PDF header.
+ *
+ * The signature is what identifies an upload, not its name or MIME type: a
+ * picker backed by a cloud provider commonly reports an empty `type` and may
+ * hand over a name with no extension. The spec allows the header within the
+ * first 1024 bytes rather than strictly at offset 0.
+ */
+function hasPdfSignature(head: Uint8Array): boolean {
+  const text = new TextDecoder("latin1").decode(head);
+  return text.includes("%PDF-");
+}
+
 /** Parse one uploaded PDF into a structured paper. */
 export async function parsePdf(file: File): Promise<Paper> {
+  // Sniff the header before reading the whole file, so picking something large
+  // and unsuitable costs almost nothing.
+  const head = new Uint8Array(await file.slice(0, 1024).arrayBuffer());
+  if (!hasPdfSignature(head)) {
+    throw new ParseError(
+      `"${file.name || "The chosen file"}" is not a PDF${file.size === 0 ? " (it came through empty)" : ""}.`,
+    );
+  }
+
   const pdfjs = await loadPdfjs();
   const data = new Uint8Array(await file.arrayBuffer());
 

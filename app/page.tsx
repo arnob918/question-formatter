@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Dropzone } from "../components/Dropzone";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Dropzone, FileInput } from "../components/Dropzone";
 import { PreviewPane } from "../components/PreviewPane";
 import { SettingsSheet, type Detent } from "../components/SettingsSheet";
 import { ParseError, parsePdf } from "../lib/pdf/parse";
@@ -33,7 +33,6 @@ export default function Page() {
   const [zoomIndex, setZoomIndex] = useState(0);
   const [autofitNote, setAutofitNote] = useState<string | null>(null);
   const [sourcePages, setSourcePages] = useState(0);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Restore persisted settings after mount so the server-rendered markup and
   // the first client render agree.
@@ -213,22 +212,10 @@ export default function Page() {
         detent={detent}
         onDetentChange={setDetent}
         onHeightChange={setSheetHeight}
-        onAddFiles={() => fileInputRef.current?.click()}
         onReset={reset}
       />
 
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="application/pdf,.pdf"
-        multiple
-        hidden
-        onChange={(e) => {
-          const files = Array.from(e.target.files ?? []);
-          e.target.value = "";
-          if (files.length > 0) void addFiles(files);
-        }}
-      />
+      <FileInput onFiles={(files) => void addFiles(files)} busy={busy} />
     </main>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useState } from "react";
 
 interface DropzoneProps {
   onFiles: (files: File[]) => void;
@@ -8,15 +8,11 @@ interface DropzoneProps {
   error: string | null;
 }
 
-export function Dropzone({ onFiles, busy, error }: DropzoneProps) {
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [dragging, setDragging] = useState(false);
+/** Shared so the "Add another PDF" label elsewhere can target the same input. */
+export const FILE_INPUT_ID = "question-paper-input";
 
-  const accept = (list: FileList | null) => {
-    if (!list) return;
-    const pdfs = Array.from(list).filter((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
-    if (pdfs.length > 0) onFiles(pdfs);
-  };
+export function Dropzone({ onFiles, busy, error }: DropzoneProps) {
+  const [dragging, setDragging] = useState(false);
 
   return (
     <div className="flex min-h-full flex-col items-center justify-center p-6">
@@ -29,9 +25,14 @@ export function Dropzone({ onFiles, busy, error }: DropzoneProps) {
           much less paper. Everything happens on your device.
         </p>
 
-        <button
-          type="button"
-          onClick={() => inputRef.current?.click()}
+        {/*
+          A label wrapping the input, rather than a button calling input.click().
+          Mobile browsers open the picker from the label's own native activation;
+          several of them refuse to open it for a display:none input driven by
+          script, which is why the input is only visually hidden.
+        */}
+        <label
+          htmlFor={FILE_INPUT_ID}
           onDragOver={(e) => {
             e.preventDefault();
             setDragging(true);
@@ -40,14 +41,14 @@ export function Dropzone({ onFiles, busy, error }: DropzoneProps) {
           onDrop={(e) => {
             e.preventDefault();
             setDragging(false);
-            accept(e.dataTransfer.files);
+            const files = Array.from(e.dataTransfer.files);
+            if (files.length > 0) onFiles(files);
           }}
-          disabled={busy}
-          className={`mt-6 flex w-full flex-col items-center gap-2 rounded-2xl border-2 border-dashed p-10 text-center transition-colors ${
+          className={`mt-6 flex w-full cursor-pointer flex-col items-center gap-2 rounded-2xl border-2 border-dashed p-10 text-center transition-colors ${
             dragging
               ? "border-sky-500 bg-sky-50 dark:bg-sky-950/40"
               : "border-zinc-300 dark:border-zinc-700"
-          } ${busy ? "opacity-60" : "active:bg-zinc-50 dark:active:bg-zinc-900"}`}
+          } ${busy ? "pointer-events-none opacity-60" : "active:bg-zinc-50 dark:active:bg-zinc-900"}`}
         >
           <span className="text-base font-medium text-zinc-800 dark:text-zinc-100">
             {busy ? "Reading PDF…" : "Choose a question paper"}
@@ -55,19 +56,9 @@ export function Dropzone({ onFiles, busy, error }: DropzoneProps) {
           <span className="text-xs text-zinc-500 dark:text-zinc-400">
             Tap to browse, or drop PDFs here. You can add several at once.
           </span>
-        </button>
+        </label>
 
-        <input
-          ref={inputRef}
-          type="file"
-          accept="application/pdf,.pdf"
-          multiple
-          hidden
-          onChange={(e) => {
-            accept(e.target.files);
-            e.target.value = "";
-          }}
-        />
+        <FileInput onFiles={onFiles} busy={busy} />
 
         {error && (
           <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/50 dark:text-red-300">
@@ -76,5 +67,33 @@ export function Dropzone({ onFiles, busy, error }: DropzoneProps) {
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * The single file input for the whole app.
+ *
+ * `sr-only` keeps it out of sight while leaving it rendered and focusable, which
+ * is what lets a label activate it on mobile. Files are passed through without
+ * filtering on name or MIME type: pickers backed by cloud providers hand over
+ * files with an empty `type` and sometimes no visible extension, so the content
+ * itself is what gets validated, in parsePdf.
+ */
+export function FileInput({ onFiles, busy }: { onFiles: (files: File[]) => void; busy: boolean }) {
+  return (
+    <input
+      id={FILE_INPUT_ID}
+      type="file"
+      accept="application/pdf,.pdf"
+      multiple
+      disabled={busy}
+      className="sr-only"
+      onChange={(e) => {
+        const files = Array.from(e.target.files ?? []);
+        // Let the same file be picked again after an error.
+        e.target.value = "";
+        if (files.length > 0) onFiles(files);
+      }}
+    />
   );
 }
