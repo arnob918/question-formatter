@@ -403,27 +403,39 @@ function buildQuestion(
     const reserve = hasMarkers ? measurer.width("W", plain) + 4 : 0;
     const optionHang = measurer.width("a) ", plain);
 
-    for (const option of question.options) {
+    // A single-best-answer key rides the right edge of the last option line,
+    // the same column the T/F markers use, rather than costing a whole line.
+    // With T/F markers already in that column it falls back to its own line.
+    const answer =
+      question.mcqAnswer && !hasMarkers && question.options.length > 0
+        ? `Ans: ${question.mcqAnswer}`
+        : undefined;
+    const answerReserve = answer ? measurer.width(answer, plain) + 6 : 0;
+
+    question.options.forEach((option, index) => {
+      const last = index === question.options.length - 1;
+      const rightPad = last && answer ? answerReserve : reserve;
       const wrapped = wrapText(
         measurer,
         `${option.letter}) ${option.text}`,
         plain,
-        colWidth - reserve,
-        colWidth - reserve - optionHang,
+        colWidth - rightPad,
+        colWidth - rightPad - optionHang,
       );
       wrapped.forEach((text, i) => {
+        const lastLine = i === wrapped.length - 1;
         lines.push({
           text,
           indent: i === 0 ? 0 : optionHang,
           bold: false,
           size: pt,
           height: pt * settings.lineSpacing,
-          marker: i === wrapped.length - 1 ? option.tf : undefined,
+          marker: lastLine ? (last && answer ? answer : option.tf) : undefined,
         });
       });
-    }
+    });
 
-    if (question.mcqAnswer) {
+    if (question.mcqAnswer && !answer) {
       lines.push({
         text: `Ans: ${question.mcqAnswer}`,
         indent: 0,
