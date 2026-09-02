@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { FILE_INPUT_ID } from "./Dropzone";
+import { FILE_INPUT_ID, MADE_BY } from "./Dropzone";
 import { RunList } from "./RunList";
 import { CheckboxRow } from "./controls/CheckboxRow";
 import { Segmented } from "./controls/Segmented";
@@ -356,6 +356,8 @@ export function SettingsSheet(props: SettingsSheetProps) {
               Reset
             </button>
           </div>
+
+          <p className="pt-1 text-center text-[11px] text-zinc-400 dark:text-zinc-500">{MADE_BY}</p>
         </div>
       </div>
     </section>

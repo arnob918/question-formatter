@@ -11,6 +11,13 @@ interface DropzoneProps {
 /** Shared so the "Add another PDF" label elsewhere can target the same input. */
 export const FILE_INPUT_ID = "question-paper-input";
 
+/**
+ * Authorship line, in one place so the two screens that carry it cannot drift:
+ * the empty state below, and the foot of the settings list - which is the
+ * bottom of the sheet on a phone and the sidebar's footer on a desktop.
+ */
+export const MADE_BY = "Made by Arnob";
+
 export function Dropzone({ onFiles, busy, error }: DropzoneProps) {
   const [dragging, setDragging] = useState(false);
 
@@ -71,6 +78,8 @@ export function Dropzone({ onFiles, busy, error }: DropzoneProps) {
             {error}
           </p>
         )}
+
+        <p className="mt-8 text-center text-xs text-zinc-400 dark:text-zinc-500">{MADE_BY}</p>
       </div>
     </div>
   );
