@@ -60,3 +60,29 @@ input[type="range"]::-moz-range-thumb {
   background: currentColor;
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
 }
+
+/*
+ * One definition of "desktop", shared with lib/useMediaQuery.ts - keep the two
+ * strings identical. The height floor keeps a landscape phone on the phone
+ * layout: a 932x430 iPhone clears 768px wide but has nowhere to put a sidebar.
+ *
+ * `mouse` additionally requires a real pointer, and is used only to shrink
+ * controls. An iPad in portrait is exactly 768px, so it takes the sidebar
+ * layout while keeping its 44px touch targets.
+ */
+@custom-variant desktop (@media (min-width: 48rem) and (min-height: 600px));
+@custom-variant mouse (@media (min-width: 48rem) and (min-height: 600px) and (pointer: fine));
+
+/* A mouse does not need a 24px thumb. Condition matches `mouse` exactly. */
+@media (min-width: 48rem) and (min-height: 600px) and (pointer: fine) {
+  input[type="range"]::-webkit-slider-thumb {
+    margin-top: -5px;
+    height: 14px;
+    width: 14px;
+  }
+
+  input[type="range"]::-moz-range-thumb {
+    height: 14px;
+    width: 14px;
+  }
+}

@@ -14,7 +14,7 @@ export function Segmented<T extends string>({ label, options, value, onChange }:
       <div
         role="radiogroup"
         aria-label={label}
-        className="mt-2 flex gap-1 rounded-lg bg-zinc-100 p-1 dark:bg-zinc-800"
+        className="mt-2 flex gap-1 rounded-lg bg-zinc-100 p-1 mouse:mt-1.5 mouse:gap-0.5 mouse:rounded-md mouse:p-0.5 dark:bg-zinc-800"
       >
         {options.map((option) => {
           const active = option.value === value;
@@ -25,10 +25,12 @@ export function Segmented<T extends string>({ label, options, value, onChange }:
               role="radio"
               aria-checked={active}
               onClick={() => onChange(option.value)}
-              className={`min-h-11 flex-1 rounded-md px-2 text-sm font-medium transition-colors ${
+              // Hover belongs to the inactive branch only, or the selected pill
+              // changes colour under a resting cursor.
+              className={`min-h-11 flex-1 rounded-md px-2 text-sm font-medium transition-colors mouse:min-h-8 desktop:cursor-pointer ${
                 active
                   ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-600 dark:text-white"
-                  : "text-zinc-600 dark:text-zinc-300"
+                  : "text-zinc-600 desktop:hover:bg-white/60 desktop:hover:text-zinc-900 dark:text-zinc-300 dark:desktop:hover:bg-zinc-700/60 dark:desktop:hover:text-white"
               }`}
             >
               {option.label}

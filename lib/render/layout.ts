@@ -2,6 +2,7 @@ import { jsPDF } from "jspdf";
 import {
   MARGINS,
   PAGE_SIZES,
+  clampColumns,
   filteredProse,
   filteredQuestions,
   type LoadedPaper,
@@ -90,7 +91,7 @@ export function layoutSections(
   const measurer = new TextMeasurer(doc);
 
   const margin = MARGINS[settings.margin];
-  const columns = Math.max(1, Math.min(5, Math.round(settings.columns)));
+  const columns = clampColumns(settings.columns);
   const gutter = Math.max(9, settings.fontSize * 1.7);
   const colWidth = (size.width - 2 * margin - (columns - 1) * gutter) / columns;
   const lineHeight = settings.fontSize * settings.lineSpacing;

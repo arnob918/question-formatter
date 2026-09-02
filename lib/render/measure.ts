@@ -14,10 +14,16 @@ const REFERENCE_SIZE = 1000;
  *
  * jsPDF computes the width of a standard-font string by summing per-character
  * widths, so widths are exactly additive across a join and exactly linear in
- * font size (both verified against the library). That lets one measurement per
- * distinct word serve every font size, which matters because autofit sweeps
- * ~15 sizes over the same words, and because wrapping otherwise re-measures a
- * growing prefix once per appended word.
+ * font size (both verified against the library). One measurement per distinct
+ * word therefore serves every size and every column width in a pass - a single
+ * layout already measures at five sizes (body, prose heading, paper heading and
+ * two masthead sizes), and wrapping would otherwise re-measure a growing prefix
+ * once per appended word.
+ *
+ * The cache lives and dies with one layout pass. Nothing about it is
+ * pass-specific, so an autofit sweep could share one across its probes, but
+ * measuring is not what a sweep spends its time on: keeping the measurer inside
+ * the pass is what keeps the rule below simple.
  *
  * Measuring mutates the document's current font, so all measurement must
  * finish before any drawing begins.

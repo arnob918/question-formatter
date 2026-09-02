@@ -75,7 +75,7 @@ export function RunList({ paper, showName, onRunChange }: RunListProps) {
               value={run.mode}
               onChange={(e) => onRunChange(paper.id, index, e.target.value as RunMode)}
               aria-label={`Mode for pages ${run.from} to ${run.to}`}
-              className="mt-2 h-11 w-full rounded-lg border border-zinc-300 bg-transparent px-2 text-sm dark:border-zinc-600"
+              className="mt-2 h-11 w-full rounded-lg border border-zinc-300 bg-transparent px-2 text-sm mouse:mt-1.5 mouse:h-9 mouse:rounded-md desktop:cursor-pointer desktop:hover:border-zinc-400 dark:border-zinc-600 dark:desktop:hover:border-zinc-500"
             >
               {MODE_LABELS.map((option) => (
                 <option key={option.value} value={option.value}>

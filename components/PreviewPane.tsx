@@ -11,15 +11,40 @@ interface PreviewPaneProps {
   bytes: Uint8Array | null;
   /** Page aspect ratio (width / height), used to size placeholders. */
   aspect: number;
-  /** Display width multiplier for zooming. */
+  /**
+   * Zoom multiplier. What it multiplies depends on the layout: the viewport
+   * width on a phone, a fixed readable page width on a desktop. The two
+   * ladders are not interchangeable, which is why they are separate in Page.
+   */
   zoom: number;
   stale: boolean;
+  /**
+   * Kept in step with the `desktop` CSS variant. Only the arithmetic below
+   * needs it - a canvas backing store is a number, not a class.
+   */
+  layout: "mobile" | "desktop";
 }
 
 /** Horizontal padding around the page stack, in px. */
 const GUTTER = 12;
+/** A desktop pane can afford more air around the grid. */
+const DESKTOP_GUTTER = 24;
+/** Must match `gap-4` on the stack. Only feeds the eager-page count. */
+const GAP = 16;
 
-export function PreviewPane({ bytes, aspect, zoom, stale }: PreviewPaneProps) {
+/**
+ * Desktop 100%: an A4 page 440px wide is 622px tall, so a whole page and its
+ * number fit the preview of a 1440x900 laptop, and two sit side by side on
+ * anything 1280 or wider.
+ *
+ * Making this an absolute size rather than a fraction of the pane is also what
+ * keeps the canvases still: at any normal desktop width the clamp below does
+ * not bind, so `pageWidth` does not depend on `available` and neither the
+ * sidebar appearing nor a window drag re-rasterises anything.
+ */
+const BASE_PAGE_WIDTH = 440;
+
+export function PreviewPane({ bytes, aspect, zoom, stale, layout }: PreviewPaneProps) {
   const [doc, setDoc] = useState<PdfDocument | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const [available, setAvailable] = useState(0);
@@ -65,16 +90,36 @@ export function PreviewPane({ bytes, aspect, zoom, stale }: PreviewPaneProps) {
     };
   }, [bytes]);
 
-  const pageWidth = Math.max(120, Math.round(available * zoom) - GUTTER * 2);
+  const desktop = layout === "desktop";
+  const gutter = desktop ? DESKTOP_GUTTER : GUTTER;
+
+  // The clamp uses a floored width so a fractional measurement cannot shave a
+  // page off a row and leave it stranded on its own line.
+  const pageWidth = desktop
+    ? Math.max(
+        120,
+        Math.min(Math.round(BASE_PAGE_WIDTH * zoom), Math.floor(available) - gutter * 2),
+      )
+    : Math.max(120, Math.round(available * zoom) - GUTTER * 2);
+
+  // Render the first two rows up front. On a phone this is exactly the first
+  // two pages at every zoom, as it was: at 1x the ratio cannot exceed 1 because
+  // `round` is never below `floor`, and beyond 1x a page is wider than the pane.
+  const content = Math.max(0, Math.floor(available) - gutter * 2);
+  const perRow = Math.max(1, Math.floor((content + GAP) / (pageWidth + GAP)));
+  const eagerCount = perRow * 2;
 
   return (
     <div ref={rootRef} className="w-full">
       {doc === null ? (
         <div className="p-10 text-center text-sm text-zinc-400">Preparing preview…</div>
       ) : (
+        // flex-wrap has to stay behind the variant: on a column container it
+        // wraps into further columns, which on a phone above 1x would put a
+        // second column of pages off to the right.
         <div
-          style={{ padding: GUTTER }}
-          className={`flex w-fit min-w-full flex-col items-center gap-4 transition-opacity ${
+          style={{ padding: gutter }}
+          className={`flex w-fit min-w-full flex-col items-center gap-4 transition-opacity desktop:flex-row desktop:flex-wrap desktop:justify-center ${
             stale ? "opacity-50" : "opacity-100"
           }`}
         >
@@ -85,10 +130,11 @@ export function PreviewPane({ bytes, aspect, zoom, stale }: PreviewPaneProps) {
               pageNumber={i + 1}
               aspect={aspect}
               width={pageWidth}
-              eager={i < 2}
+              eager={i < eagerCount}
             />
           ))}
-          <div className="pb-2 text-xs text-zinc-400">
+          {/* basis-full gives the caption its own line once pages wrap. */}
+          <div className="pb-2 text-xs text-zinc-400 desktop:basis-full desktop:pt-2 desktop:text-center">
             {doc.numPages} page{doc.numPages === 1 ? "" : "s"}
           </div>
         </div>
@@ -168,13 +214,21 @@ function PdfPage({ doc, pageNumber, aspect, width, eager }: PdfPageProps) {
     };
   }, [doc, pageNumber, visible, width]);
 
+  // The number goes outside the sheet, which clips its own overflow. Wrapping
+  // pages lose the reading order a single column gave for free; a phone still
+  // has that column, so the label is not rendered there.
   return (
-    <div
-      ref={holderRef}
-      style={{ width, aspectRatio: visible ? undefined : aspect }}
-      className="shrink-0 overflow-hidden rounded-sm bg-white shadow-md ring-1 ring-black/10"
-    >
-      <canvas ref={canvasRef} className="block h-auto w-full" />
+    <div style={{ width }} className="shrink-0">
+      <div
+        ref={holderRef}
+        style={{ aspectRatio: visible ? undefined : aspect }}
+        className="overflow-hidden rounded-sm bg-white shadow-md ring-1 ring-black/10"
+      >
+        <canvas ref={canvasRef} className="block h-auto w-full" />
+      </div>
+      <div className="mt-1 hidden text-center text-[11px] tabular-nums text-zinc-400 desktop:block">
+        {pageNumber}
+      </div>
     </div>
   );
 }

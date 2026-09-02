@@ -54,6 +54,17 @@ export const FONT_SIZE_MIN = 5;
 export const FONT_SIZE_MAX = 11;
 export const FONT_SIZE_STEP = 0.25;
 
+export const COLUMNS_MIN = 1;
+export const COLUMNS_MAX = 5;
+
+/**
+ * One declaration of the column ladder, so the slider the user drags, the range
+ * autofit searches and the clamp the layout engine applies cannot drift apart.
+ */
+export function clampColumns(columns: number): number {
+  return Math.max(COLUMNS_MIN, Math.min(COLUMNS_MAX, Math.round(columns)));
+}
+
 export const PAGE_SIZES: Record<PaperSize, { width: number; height: number; label: string }> = {
   a4: { width: 595.28, height: 841.89, label: "A4" },
   letter: { width: 612, height: 792, label: "Letter" },

@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { FILE_INPUT_ID } from "./Dropzone";
 import { RunList } from "./RunList";
 import { CheckboxRow } from "./controls/CheckboxRow";
 import { Segmented } from "./controls/Segmented";
 import { Slider } from "./controls/Slider";
 import {
+  COLUMNS_MAX,
+  COLUMNS_MIN,
   FONT_SIZE_MAX,
   FONT_SIZE_MIN,
   FONT_SIZE_STEP,
@@ -16,6 +18,10 @@ import {
   type Settings,
 } from "../lib/settings";
 import type { RunMode } from "../lib/types";
+
+const COLUMN_TICKS = Array.from({ length: COLUMNS_MAX - COLUMNS_MIN + 1 }, (_, i) =>
+  String(COLUMNS_MIN + i),
+);
 
 export type Detent = "peek" | "half" | "full";
 
@@ -92,17 +98,35 @@ export function SettingsSheet(props: SettingsSheetProps) {
   };
 
   return (
+    // On a desktop this is the left column of the shell's grid rather than a
+    // sheet. The dragged height goes out as a custom property so desktop:h-auto
+    // can override it in the cascade; an inline `height` would beat any class.
+    // min-h-0 and overflow-hidden stop a grid item's `min-height: auto` from
+    // blowing the column open, leaving the body below as the only scroller.
     <section
-      style={{ height }}
-      className="fixed inset-x-0 bottom-0 z-30 flex flex-col rounded-t-2xl border-t border-zinc-200 bg-white shadow-[0_-8px_30px_rgba(0,0,0,0.12)] dark:border-zinc-700 dark:bg-zinc-900"
+      style={{ "--sheet-h": `${height}px` } as CSSProperties}
+      className="fixed inset-x-0 bottom-0 z-30 flex h-[var(--sheet-h)] flex-col rounded-t-2xl border-t border-zinc-200 bg-white shadow-[0_-8px_30px_rgba(0,0,0,0.12)] desktop:static desktop:col-start-1 desktop:row-start-1 desktop:row-end-3 desktop:h-auto desktop:min-h-0 desktop:overflow-hidden desktop:rounded-none desktop:border-t-0 desktop:border-r desktop:shadow-none dark:border-zinc-700 dark:bg-zinc-900"
     >
+      {/* The sidebar's own heading, standing in for the drag handle. */}
+      <div className="hidden shrink-0 items-baseline gap-2 border-b border-zinc-200 px-4 py-3 desktop:flex dark:border-zinc-700">
+        <h1 className="text-sm font-semibold tracking-tight text-zinc-900 dark:text-white">
+          Question Formatter
+        </h1>
+        <span className="text-[11px] text-zinc-400">Settings</span>
+      </div>
+
+      {/*
+        desktop:hidden belongs on this wrapper, not on the spans inside it:
+        display:none takes it out of hit-testing, so the drag handlers and the
+        detent-cycling click cannot fire on a desktop at all.
+      */}
       <div
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
         onClick={() => onDetentChange(detent === "full" ? "peek" : detent === "half" ? "full" : "half")}
-        className="flex shrink-0 cursor-grab touch-none flex-col items-center py-2 active:cursor-grabbing"
+        className="flex shrink-0 cursor-grab touch-none flex-col items-center py-2 active:cursor-grabbing desktop:hidden"
       >
         <span className="h-1 w-10 rounded-full bg-zinc-300 dark:bg-zinc-600" />
         <span className="mt-1 text-[11px] font-medium text-zinc-400">
@@ -110,17 +134,17 @@ export function SettingsSheet(props: SettingsSheetProps) {
         </span>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6">
-        <div className="space-y-5">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6 desktop:pb-8">
+        <div className="space-y-5 desktop:space-y-4">
           <Slider
             label="Columns"
             value={String(settings.columns)}
-            min={1}
-            max={5}
+            min={COLUMNS_MIN}
+            max={COLUMNS_MAX}
             step={1}
             current={settings.columns}
             onChange={(columns) => onChange({ columns })}
-            ticks={["1", "2", "3", "4", "5"]}
+            ticks={COLUMN_TICKS}
           />
 
           <Slider
@@ -154,13 +178,13 @@ export function SettingsSheet(props: SettingsSheetProps) {
                   max={50}
                   value={settings.targetPages}
                   onChange={(e) => onChange({ targetPages: Math.max(1, Number(e.target.value) || 1) })}
-                  className="mt-1 h-11 w-full rounded-lg border border-zinc-300 bg-transparent px-3 text-base dark:border-zinc-600"
+                  className="mt-1 h-11 w-full rounded-lg border border-zinc-300 bg-transparent px-3 text-base mouse:h-9 mouse:px-2.5 mouse:text-sm desktop:hover:border-zinc-400 dark:border-zinc-600 dark:desktop:hover:border-zinc-500"
                 />
               </label>
               <button
                 type="button"
                 onClick={props.onAutofit}
-                className="h-11 rounded-lg bg-sky-600 px-4 text-sm font-semibold text-white active:bg-sky-700"
+                className="h-11 rounded-lg bg-sky-600 px-4 text-sm font-semibold text-white active:bg-sky-700 mouse:h-9 mouse:px-3 desktop:cursor-pointer desktop:hover:bg-sky-700"
               >
                 Auto-fit
               </button>
@@ -232,7 +256,7 @@ export function SettingsSheet(props: SettingsSheetProps) {
                 value={settings.customTitle}
                 placeholder="e.g. Head & Neck 4"
                 onChange={(e) => onChange({ customTitle: e.target.value })}
-                className="mt-1 h-11 w-full rounded-lg border border-zinc-300 bg-transparent px-3 text-base dark:border-zinc-600"
+                className="mt-1 h-11 w-full rounded-lg border border-zinc-300 bg-transparent px-3 text-base mouse:h-9 mouse:px-2.5 mouse:text-sm desktop:hover:border-zinc-400 dark:border-zinc-600 dark:desktop:hover:border-zinc-500"
               />
             </label>
             <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">
@@ -320,14 +344,14 @@ export function SettingsSheet(props: SettingsSheetProps) {
             */}
             <label
               htmlFor={FILE_INPUT_ID}
-              className="flex h-11 flex-1 cursor-pointer items-center justify-center rounded-lg border border-zinc-300 text-sm font-medium dark:border-zinc-600"
+              className="flex h-11 flex-1 cursor-pointer items-center justify-center rounded-lg border border-zinc-300 text-sm font-medium mouse:h-9 desktop:hover:bg-zinc-50 dark:border-zinc-600 dark:desktop:hover:bg-zinc-800"
             >
               Add another PDF
             </label>
             <button
               type="button"
               onClick={props.onReset}
-              className="h-11 rounded-lg border border-zinc-300 px-4 text-sm font-medium text-zinc-500 dark:border-zinc-600"
+              className="h-11 rounded-lg border border-zinc-300 px-4 text-sm font-medium text-zinc-500 mouse:h-9 mouse:px-3 desktop:cursor-pointer desktop:hover:bg-zinc-50 desktop:hover:text-zinc-700 dark:border-zinc-600 dark:desktop:hover:bg-zinc-800 dark:desktop:hover:text-zinc-300"
             >
               Reset
             </button>
@@ -340,9 +364,11 @@ export function SettingsSheet(props: SettingsSheetProps) {
 
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="border-t border-zinc-200 pt-4 dark:border-zinc-700">
-      <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-zinc-400">{title}</h2>
-      <div className="space-y-3">{children}</div>
+    <div className="border-t border-zinc-200 pt-4 desktop:pt-3.5 dark:border-zinc-700">
+      <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-zinc-400 desktop:mb-2">
+        {title}
+      </h2>
+      <div className="space-y-3 desktop:space-y-2.5">{children}</div>
     </div>
   );
 }
@@ -444,7 +470,7 @@ function PaperFilters({
           max={max}
           value={paper.filter.from}
           onChange={(e) => onFilterChange(paper.id, { from: Number(e.target.value) })}
-          className="h-11 w-20 rounded-lg border border-zinc-300 bg-transparent px-2 text-base dark:border-zinc-600"
+          className="h-11 w-20 rounded-lg border border-zinc-300 bg-transparent px-2 text-base mouse:h-9 mouse:w-16 mouse:text-sm dark:border-zinc-600"
         />
         <span className="text-xs text-zinc-400">to</span>
         <input
@@ -453,7 +479,7 @@ function PaperFilters({
           max={max}
           value={paper.filter.to}
           onChange={(e) => onFilterChange(paper.id, { to: Number(e.target.value) })}
-          className="h-11 w-20 rounded-lg border border-zinc-300 bg-transparent px-2 text-base dark:border-zinc-600"
+          className="h-11 w-20 rounded-lg border border-zinc-300 bg-transparent px-2 text-base mouse:h-9 mouse:w-16 mouse:text-sm dark:border-zinc-600"
         />
         <span className="text-xs text-zinc-400">of {min}–{max}</span>
       </div>

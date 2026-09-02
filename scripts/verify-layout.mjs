@@ -10,9 +10,17 @@ import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { extractPages } from "../lib/pdf/extract.ts";
 import { buildRows } from "../lib/pdf/rows.ts";
 import { segment } from "../lib/pdf/segment.ts";
-import { DEFAULT_SETTINGS, defaultFilter } from "../lib/settings.ts";
+import {
+  COLUMNS_MAX,
+  COLUMNS_MIN,
+  DEFAULT_SETTINGS,
+  FONT_SIZE_MAX,
+  FONT_SIZE_MIN,
+  FONT_SIZE_STEP,
+  defaultFilter,
+} from "../lib/settings.ts";
 import { layout } from "../lib/render/layout.ts";
-import { autofit } from "../lib/render/autofit.ts";
+import { AUTOFIT_PREFERRED_MIN, autofit } from "../lib/render/autofit.ts";
 import { tile, gridFor } from "../lib/render/tile.ts";
 import { assemble } from "../lib/render/assemble.ts";
 import { PDFDocument } from "pdf-lib";
@@ -140,7 +148,9 @@ ok("more columns never increases page count (run-on)", grid[1].row.every((c, i, 
 ok("run-on is never longer than one-per-line at equal columns", grid[1].row.every((c, i) => c.pages <= grid[0].row[i].pages));
 ok("layout pass is fast enough for live preview (<50ms)", slowest < 50, `${slowest.toFixed(1)}ms`);
 
-console.log("\nmonotonicity of font size (required for autofit's binary search)");
+// Underwrites both halves of autofit: the size bisection, and the single probe
+// that decides whether a column count can reach the target at all.
+console.log("\nmonotonicity of font size (required for autofit's size search)");
 let monotone = true;
 let prev = Infinity;
 const ladder = [];
@@ -152,17 +162,76 @@ for (let pt = 5; pt <= 11.001; pt += 0.25) {
 }
 ok("page count is non-decreasing as font size grows", ladder.every((p, i, a) => i === 0 || p >= a[i - 1]), ladder.join(","));
 
-console.log("\nautofit");
+console.log("\nautofit (columns and size)");
+const pagesAt = (columns, fontSize) => layout(papers, S({ columns, fontSize })).pageCount;
+
 for (const target of [1, 2, 3, 4]) {
   const r = autofit(papers, DEFAULT_SETTINGS, target);
-  const verify = layout(papers, S({ fontSize: r.fontSize })).pageCount;
+  const verify = pagesAt(r.columns, r.fontSize);
+
   ok(
-    `target ${target}p -> ${r.fontSize}pt gives ${verify}p${r.achieved ? "" : " (unreachable, floored)"}`,
-    r.achieved ? verify <= target && verify === r.pageCount : true,
+    `target ${target}p -> ${r.columns}col @ ${r.fontSize}pt gives ${verify}p${r.achieved ? "" : " (unreachable, fewest pages)"}`,
+    verify === r.pageCount,
+    `measureOnly said ${r.pageCount}p`,
   );
-  if (r.achieved && r.fontSize < 11) {
-    const bigger = layout(papers, S({ fontSize: r.fontSize + 0.25 })).pageCount;
-    ok(`  ...and ${r.fontSize + 0.25}pt would overflow (${bigger}p) — size is maximal`, bigger > target);
+  ok(
+    `  ...columns are a settable value`,
+    Number.isInteger(r.columns) && r.columns >= COLUMNS_MIN && r.columns <= COLUMNS_MAX,
+    `${r.columns}`,
+  );
+  ok(`  ...within the probe budget`, r.probes <= 13, `${r.probes} probes`);
+
+  if (r.achieved) {
+    ok(`  ...and it fits the ${target}p budget`, verify <= target, `${verify}p`);
+
+    // Column minimality is the objective: nothing narrower reaches the target at
+    // a size the search was willing to use. Page count only falls as the size
+    // shrinks, so that floor is the only size worth testing.
+    const floor = r.fontSize >= AUTOFIT_PREFERRED_MIN ? AUTOFIT_PREFERRED_MIN : FONT_SIZE_MIN;
+    const narrower = [];
+    for (let c = COLUMNS_MIN; c < r.columns; c++) {
+      if (pagesAt(c, floor) <= target) narrower.push(c);
+    }
+    ok(
+      `  ...and nothing under ${r.columns} columns reaches ${target}p at ${floor}pt`,
+      narrower.length === 0,
+      `${narrower.join(",")}col also fit`,
+    );
+
+    // Dropping under the preferred floor is only allowed when no column count
+    // could reach the target above it.
+    if (r.fontSize < AUTOFIT_PREFERRED_MIN) {
+      const clearing = [];
+      for (let c = COLUMNS_MIN; c <= COLUMNS_MAX; c++) {
+        if (pagesAt(c, AUTOFIT_PREFERRED_MIN) <= target) clearing.push(c);
+      }
+      ok(
+        `  ...and going below ${AUTOFIT_PREFERRED_MIN}pt was forced`,
+        clearing.length === 0,
+        `${clearing.join(",")}col cleared ${AUTOFIT_PREFERRED_MIN}pt`,
+      );
+    }
+
+    // Size maximality is only claimable inside the winning column count now: a
+    // larger size at more columns may well fit, and losing to it is the point.
+    if (r.fontSize < FONT_SIZE_MAX) {
+      const bigger = pagesAt(r.columns, r.fontSize + FONT_SIZE_STEP);
+      ok(
+        `  ...and ${r.fontSize + FONT_SIZE_STEP}pt at ${r.columns}col overflows (${bigger}p)`,
+        bigger > target,
+      );
+    }
+  } else {
+    // The honest-failure path has a real invariant now instead of `true`.
+    let fewest = Infinity;
+    for (let c = COLUMNS_MIN; c <= COLUMNS_MAX; c++) {
+      fewest = Math.min(fewest, pagesAt(c, FONT_SIZE_MIN));
+    }
+    ok(
+      `  ...and ${r.pageCount}p is the fewest any column count reaches`,
+      r.pageCount === fewest,
+      `grid best ${fewest}p`,
+    );
   }
 }
 
@@ -250,12 +319,26 @@ console.log("\ntiming");
   const t0 = performance.now();
   for (let i = 0; i < 10; i++) layout(papers, DEFAULT_SETTINGS);
   const perDraw = (performance.now() - t0) / 10;
-  const t1 = performance.now();
-  autofit(papers, DEFAULT_SETTINGS, 2);
-  const fitMs = performance.now() - t1;
-  console.log(`  full layout (warm): ${perDraw.toFixed(1)}ms    autofit sweep: ${fitMs.toFixed(1)}ms`);
+
+  // Cost depends on which column count wins, so the budget has to cover the
+  // slowest target rather than whichever one happened to be timed.
+  let fitMs = 0;
+  let fitProbes = 0;
+  for (const target of [1, 2, 3, 4]) {
+    const t1 = performance.now();
+    const r = autofit(papers, DEFAULT_SETTINGS, target);
+    fitMs = Math.max(fitMs, performance.now() - t1);
+    fitProbes = Math.max(fitProbes, r.probes);
+  }
+
+  console.log(
+    `  full layout (warm): ${perDraw.toFixed(1)}ms    slowest autofit sweep: ${fitMs.toFixed(1)}ms (${fitProbes} probes)`,
+  );
   ok("warm layout under 30ms", perDraw < 30, `${perDraw.toFixed(1)}ms`);
   ok("autofit under 150ms", fitMs < 150, `${fitMs.toFixed(1)}ms`);
+  // Machine-independent, so a lost memo fails everywhere rather than only on
+  // slow hardware: 5 columns scanned twice, plus two bisections.
+  ok("autofit never exceeds 13 layout probes", fitProbes <= 13, `${fitProbes}`);
 }
 
 console.log("\nN-up tiling");

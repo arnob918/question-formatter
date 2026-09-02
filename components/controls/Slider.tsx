@@ -27,10 +27,12 @@ export function Slider({ label, value, min, max, step, current, onChange, ticks 
         step={step}
         value={current}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="mt-2 h-11 w-full cursor-pointer accent-sky-600 dark:accent-sky-400"
+        className="mt-2 h-11 w-full cursor-pointer accent-sky-600 mouse:mt-1.5 mouse:h-6 dark:accent-sky-400"
       />
       {ticks && (
-        <div className="-mt-1 flex justify-between px-0.5 text-[10px] text-zinc-400 dark:text-zinc-500">
+        // The pull-up is there to close the gap under a 44px track; a 24px one
+        // does not leave a gap to close.
+        <div className="-mt-1 flex justify-between px-0.5 text-[10px] text-zinc-400 mouse:mt-0 dark:text-zinc-500">
           {ticks.map((t) => (
             <span key={t}>{t}</span>
           ))}
