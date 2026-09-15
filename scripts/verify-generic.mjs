@@ -281,6 +281,45 @@ ok(
   JSON.stringify(smoothed),
 );
 
+const straggler = classify([
+  feature({ page: 1, textChars: 3000, questionMarkers: 4 }),
+  feature({ page: 2, textChars: 3000, questionMarkers: 4 }),
+  feature({ page: 3, textChars: 3000, questionMarkers: 4 }),
+  // An answer that spilled onto a page of its own, which is already carried by
+  // the re-flowed text: tiling it would reprint a whole sheet to show one line.
+  feature({ page: 4, textChars: 15 }),
+]);
+ok(
+  "a last page holding one spilled-over line does not become its own tile",
+  straggler.length === 1 && straggler[0].mode === "questions",
+  JSON.stringify(straggler),
+);
+
+const appendix = classify([
+  feature({ page: 1, textChars: 3000, questionMarkers: 4 }),
+  feature({ page: 2, textChars: 3000, questionMarkers: 4 }),
+  feature({ page: 3, textChars: 3000, questionMarkers: 4 }),
+  feature({ page: 4, textChars: 350 }),
+]);
+ok(
+  "a last page with real content of its own still tiles",
+  appendix.length === 2 && appendix[1].mode === "tile",
+  JSON.stringify(appendix),
+);
+
+const openingPages = classify([
+  feature({ page: 1, textChars: 3000, questionMarkers: 4 }),
+  feature({ page: 2, textChars: 3000, questionMarkers: 4 }),
+  feature({ page: 3, textChars: 200 }),
+  feature({ page: 4, textChars: 200 }),
+  feature({ page: 5, textChars: 200 }),
+]);
+ok(
+  "the opening pages are not swallowed by what follows them",
+  openingPages.length === 2 && openingPages[0].mode === "questions" && openingPages[0].to === 2,
+  JSON.stringify(openingPages),
+);
+
 // -------------------------------------------------------------- real files
 
 const files = process.argv.slice(2).filter((f) => existsSync(f));
@@ -303,12 +342,14 @@ if (files.length > 0) {
     const questionRe = result.profile.question?.re ?? null;
     const features = [];
     for (let page = 1; page <= doc.numPages; page++) {
-      const items = pages[page - 1] ?? [];
-      const sizes = items.map((i) => i.size ?? 0).filter((v) => v > 0).sort((a, b) => a - b);
+      // Measured over content rows, as lib/pdf/parse.ts does, so furniture counts
+      // for nothing here either.
+      const content = allRows.filter((r) => r.page === page && !r.furniture);
+      const sizes = content.map((r) => r.size).filter((v) => v > 0).sort((a, b) => a - b);
       features.push({
         page,
-        textChars: items.reduce((s, i) => s + i.str.trim().length, 0),
-        questionMarkers: questionRe ? allRows.filter((r) => r.page === page && questionRe.test(r.text)).length : 0,
+        textChars: content.reduce((s, r) => s + r.text.length, 0),
+        questionMarkers: questionRe ? content.filter((r) => questionRe.test(r.text)).length : 0,
         medianTextSize: sizes.length ? sizes[Math.floor(sizes.length / 2)] : 0,
       });
     }

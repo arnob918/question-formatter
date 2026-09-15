@@ -4,7 +4,7 @@ import type { ImageBlock, Paper } from "../types";
 import { classify, type PageFeatures } from "./classify";
 import { extractPages } from "./extract";
 import { extractFigures, type Figure } from "./images";
-import { buildRows, type RawItem, type Row } from "./rows";
+import { buildRows, type Row } from "./rows";
 import { segment } from "./segment";
 
 type PdfjsModule = typeof import("pdfjs-dist");
@@ -79,7 +79,7 @@ export async function parsePdf(file: File): Promise<Paper> {
     const plainRows = buildRows(pages, { pageWidths });
     const firstPass = segment(plainRows);
 
-    const features = buildFeatures(pages, plainRows, firstPass.profile?.question?.re ?? null, doc.numPages);
+    const features = buildFeatures(plainRows, firstPass.profile?.question?.re ?? null, doc.numPages);
     const runs = classify(features);
 
     const figures = await collectFigures(doc, plainRows, runs);
@@ -115,27 +115,27 @@ async function readPageWidths(doc: { numPages: number; getPage(n: number): Promi
   return widths;
 }
 
-function buildFeatures(
-  pages: RawItem[][],
-  rows: Row[],
-  questionRe: RegExp | null,
-  pageCount: number,
-): PageFeatures[] {
+/**
+ * Per-page features for classification, measured over rows rather than raw runs
+ * so that a running header or footer counts for nothing. A page carrying one
+ * spilled-over answer plus a printed footer has a hundred characters of runs
+ * and fifteen characters of content, and it is the fifteen that say what the
+ * page is.
+ */
+function buildFeatures(rows: Row[], questionRe: RegExp | null, pageCount: number): PageFeatures[] {
   const features: PageFeatures[] = [];
+
   for (let page = 1; page <= pageCount; page++) {
-    const items = pages[page - 1] ?? [];
-    const textChars = items.reduce((sum, it) => sum + it.str.trim().length, 0);
-    const questionMarkers = questionRe
-      ? rows.filter((r) => r.page === page && questionRe.test(r.text)).length
-      : 0;
-    const sizes = items.map((it) => it.size ?? 0).filter((v) => v > 0).sort((a, b) => a - b);
+    const content = rows.filter((r) => r.page === page && !r.furniture);
+    const sizes = content.map((r) => r.size).filter((v) => v > 0).sort((a, b) => a - b);
     features.push({
       page,
-      textChars,
-      questionMarkers,
+      textChars: content.reduce((sum, r) => sum + r.text.length, 0),
+      questionMarkers: questionRe ? content.filter((r) => questionRe.test(r.text)).length : 0,
       medianTextSize: sizes.length > 0 ? sizes[Math.floor(sizes.length / 2)] : 0,
     });
   }
+
   return features;
 }
 

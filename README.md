@@ -120,8 +120,9 @@ resolve hook in `scripts/`), so they exercise exactly the code that ships rather
   read as questions, that the true/false column is found by position on both Letter and A4 and survives
   both a right-aligned annotation and a right-aligned page footer, that a repeated footer is flagged
   as furniture and kept out of the questions while two pages are too few to call one, that a
-  two-column source is split at its gutter rather than welded across it, and how each kind of page
-  is classified. Any PDFs passed as arguments are additionally reported on, so real papers can be
+  two-column source is split at its gutter rather than welded across it, how each kind of page
+  is classified, and that a final page holding one spilled-over line joins the paper instead of
+  being reprinted whole as a tile. Any PDFs passed as arguments are additionally reported on, so real papers can be
   checked without committing anything private.
 
 `--write` also emits sample PDFs, including tiled ones, so you can look at them.
