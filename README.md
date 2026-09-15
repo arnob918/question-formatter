@@ -116,7 +116,9 @@ resolve hook in `scripts/`), so they exercise exactly the code that ships rather
 
 - **`verify:generic`** covers the generic path with synthetic inputs that need no files: which
   convention wins on each style of paper, that a numbered list or a table of contents is **not**
-  read as questions, that the true/false column is found by position on both Letter and A4, that a
+  read as questions, that the true/false column is found by position on both Letter and A4 and survives
+  both a right-aligned annotation and a right-aligned page footer, that a repeated footer is flagged
+  as furniture and kept out of the questions while two pages are too few to call one, that a
   two-column source is split at its gutter rather than welded across it, and how each kind of page
   is classified. Any PDFs passed as arguments are additionally reported on, so real papers can be
   checked without committing anything private.
@@ -129,6 +131,7 @@ Figure extraction needs a canvas, so it is covered by a browser test rather than
 
 ```
 lib/pdf/extract.ts    pdf.js text runs -> positioned items
+lib/pdf/furniture.ts  repeated running headers and footers, found and held aside
 lib/pdf/columns.ts    gutter detection, so a two-column source is not welded
 lib/pdf/rows.ts       items -> visual lines, split into body text and T/F marker
 lib/pdf/profiles.ts   which numbering/option/answer conventions this paper uses
@@ -146,10 +149,24 @@ A few decisions carry most of the design:
 
 **Parsing works from coordinates, not reconstructed lines.** Line-based extraction gets these
 papers wrong in several places; coordinates do not. The true/false column finds itself — bare `T`/`F`
-runs that cluster tightly, well right of where body text starts — rather than sitting at a constant,
-which was silently Letter-only and would have put A4 body text past the threshold. Markers attach to
+runs that cluster tightly, each standing alone at the right end of a line that carries text — rather
+than sitting at a constant, which was silently Letter-only and would have put A4 body text past the
+threshold. Asking about the line a marker actually sits on beats any measurement taken across the
+whole document, which a single right-aligned element elsewhere can throw off. Markers attach to
 whichever option is open in reading order rather than by matching y, because a wrapped option's
 marker is centred between its two lines and matches neither.
+
+**Print furniture is removed before anything is measured.** A paper printed from a browser
+carries the source URL, a timestamp and a page number in its margins, all right-aligned. Left in,
+they do more than add noise: they sit exactly where a true/false column sits, which both hides that
+column from detection and pads the right of the page until the gutter finder calls that strip a
+second column of text — on one real paper, a footer beginning at x=551 hid a marker column at x=557
+across all ten pages, and every `T`/`F` ended up welded to the end of its option. A line is
+furniture when it is at the edge of the page, stands clear of the body text, and recurs at the same
+height on most pages with its digits masked, so `Page 1 of 10` matches `Page 2 of 10`. Those rows
+stay in the stream, flagged: segmentation skips them, while figure extraction still needs them,
+because it crops the gaps between text and a gap measured as if the page ended above its footer
+would crop the footer back in as a picture of itself.
 
 **Conventions are scored, not assumed.** A bare `1.` is both a question marker and an ordinary
 numbered list, so a candidate pattern only wins if the numbers it captures actually run in sequence,

@@ -238,15 +238,16 @@ for (const target of [1, 2, 3, 4]) {
 console.log("\nfilters");
 const mcqOnly = [{ ...paper, filter: { ...paper.filter, includeTf: false } }];
 const tfOnly = [{ ...paper, filter: { ...paper.filter, includeMcq: false } }];
-ok("MCQ-only keeps 25 questions", layout(mcqOnly, DEFAULT_SETTINGS).questionCount === 25);
-ok("T/F-only keeps 25 questions", layout(tfOnly, DEFAULT_SETTINGS).questionCount === 25);
+const kinds = (k) => parsed.questions.filter((q) => q.kind === k).length;
+ok(`MCQ-only keeps ${kinds("mcq")} questions`, layout(mcqOnly, DEFAULT_SETTINGS).questionCount === kinds("mcq"));
+ok(`T/F-only keeps ${kinds("tf")} questions`, layout(tfOnly, DEFAULT_SETTINGS).questionCount === kinds("tf"));
 ok("range 1-10 keeps 10 questions", layout([{ ...paper, filter: { ...paper.filter, to: 10 } }], DEFAULT_SETTINGS).questionCount === 10);
 ok("empty selection still yields a valid document", layout([{ ...paper, filter: { ...paper.filter, includeTf: false, includeMcq: false } }], DEFAULT_SETTINGS).pageCount === 1);
 
 console.log("\nmerge");
 const two = [paper, { ...paper, id: "paper-2", name: "Second paper" }];
 const merged = layout(two, DEFAULT_SETTINGS);
-ok("two papers double the question count", merged.questionCount === 100);
+ok("two papers double the question count", merged.questionCount === parsed.questions.length * 2);
 ok("two papers need more pages than one", merged.pageCount > layout(papers, DEFAULT_SETTINGS).pageCount);
 
 console.log("\nextremes (must not throw or hang)");
@@ -294,10 +295,21 @@ for (const cfg of [
     }
   }
 
+  // Counted from the parse rather than written in, so the round trip is just
+  // as meaningful when the script is pointed at a paper it has not seen.
+  const optionCount = parsed.questions.reduce((n, q) => n + q.options.length, 0);
+  const answerCount = parsed.questions.filter((q) => q.mcqAnswer).length;
   const label = `${cfg.columns}col/${cfg.optionLayout}@${cfg.fontSize ?? DEFAULT_SETTINGS.fontSize}pt -> ${result.pageCount}p`;
-  ok(`${label}: all 50 stems, 250 options and 25 answers present`, missing.length === 0, missing.slice(0, 8).join(" "));
-  ok(`${label}: all 125 T/F markers rendered`, countMarkers(outPages) === 125, `found ${countMarkers(outPages)}`);
-  void markerCount;
+  ok(
+    `${label}: all ${parsed.questions.length} stems, ${optionCount} options and ${answerCount} answers present`,
+    missing.length === 0,
+    missing.slice(0, 8).join(" "),
+  );
+  ok(
+    `${label}: all ${markerCount} T/F markers rendered`,
+    countMarkers(outPages) === markerCount,
+    `found ${countMarkers(outPages)}`,
+  );
 }
 
 function countMarkers(pages) {

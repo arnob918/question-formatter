@@ -141,6 +141,74 @@ for (let i = 0; i < 15; i++) {
 rows = buildRows([proseWithT], { pageWidths: [595.28] });
 ok("prose with no marker column yields no markers", rows.every((r) => !r.marker));
 
+// A stem carrying a right-aligned mark allocation, above an option carrying a
+// marker. The annotation begins further right than anything else on the page,
+// which is exactly what used to drag the old percentile test past the marker
+// column and switch detection off for the whole document.
+const markedUp = [];
+for (let i = 0; i < 12; i++) {
+  markedUp.push({ str: `${i + 1}. question stem number ${i}`, x: 73, y: 700 - i * 40, width: 150, size: 10 });
+  markedUp.push({ str: "[5]", x: 560, y: 700 - i * 40, width: 14, size: 10 });
+  markedUp.push({ str: `a) option text number ${i}`, x: 73, y: 680 - i * 40, width: 150, size: 10 });
+  markedUp.push({ str: i % 2 ? "T" : "F", x: 529, y: 680 - i * 40, width: 6, size: 10 });
+}
+rows = buildRows([markedUp], { pageWidths: [612] });
+ok(
+  "a right-aligned annotation does not hide the marker column",
+  rows.filter((r) => r.marker).length === 12,
+  `${rows.filter((r) => r.marker).length}/12`,
+);
+
+// -------------------------------------------------- running headers/footers
+
+console.log("\nrepeated running headers and footers");
+
+const printed = (pageCount, markerX) => {
+  const pages = [];
+  for (let p = 1; p <= pageCount; p++) {
+    const items = [];
+    for (let i = 0; i < 10; i++) {
+      items.push({ str: `a) option text number ${i}`, x: 47, y: 700 - i * 20, width: 150, size: 10 });
+      if (markerX) items.push({ str: i % 2 ? "T" : "F", x: markerX, y: 700 - i * 20, width: 6, size: 10 });
+    }
+    // Right-aligned print furniture, as a browser "print to PDF" emits it.
+    items.push({ str: "https://example.test/exam/question-answer-list", x: 40, y: 50, width: 278, size: 7 });
+    items.push({ str: `9/14/26, 8:2${p % 10} PM`, x: 513, y: 50, width: 59, size: 7 });
+    items.push({ str: `Page ${p} of ${pageCount}`, x: 529, y: 42, width: 42, size: 7 });
+    pages.push(items);
+  }
+  return pages;
+};
+
+rows = buildRows(printed(6, 0), { pageWidths: Array(6).fill(612) });
+ok(
+  "footer rows are flagged, not treated as content",
+  rows.filter((r) => r.furniture).length === 12 && rows.filter((r) => !r.furniture).length === 60,
+  `${rows.filter((r) => r.furniture).length} furniture / ${rows.filter((r) => !r.furniture).length} content`,
+);
+ok(
+  "no furniture text reaches a question",
+  !/example\.test|Page \d+ of/.test(JSON.stringify(segment(rows).questions)),
+);
+
+rows = buildRows(printed(6, 557), { pageWidths: Array(6).fill(612) });
+ok(
+  "a right-aligned footer does not hide the marker column",
+  rows.filter((r) => r.marker).length === 60,
+  `${rows.filter((r) => r.marker).length}/60`,
+);
+ok(
+  "the page is not split at the gap in front of the marker column",
+  rows.filter((r) => !r.furniture).every((r) => r.text.startsWith("a) option")),
+);
+
+rows = buildRows(printed(2, 0), { pageWidths: [612, 612] });
+ok(
+  "two pages are too few to call a repeated line furniture",
+  rows.every((r) => !r.furniture),
+  `${rows.filter((r) => r.furniture).length} flagged`,
+);
+
 // ------------------------------------------------------------ column bands
 
 console.log("\nmulti-column source pages");

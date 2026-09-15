@@ -25,7 +25,11 @@ export interface SegmentResult {
  * source wraps long stems and long options onto unmarked following lines, so
  * they append to whichever element is currently open.
  */
-export function segment(rows: Row[]): SegmentResult {
+export function segment(allRows: Row[]): SegmentResult {
+  // A running header or footer is not content. Left in, it matches none of the
+  // structural patterns and so appends to whichever option was open at the foot
+  // of the page, carrying a URL and a page number into the answer.
+  const rows = allRows.filter((r) => !r.furniture);
   const profile = detectProfile(rows.map((r) => r.text));
 
   if (!profile.question) {
