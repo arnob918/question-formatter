@@ -27,6 +27,8 @@ export interface Settings {
 
   showPaperHeadings: boolean;
   continuousNumbering: boolean;
+  /** Merged papers run on from one another instead of each starting a page. */
+  continuousFlow: boolean;
 
   /** Original pages per output sheet in tile mode. */
   nUp: number;
@@ -93,6 +95,7 @@ export const DEFAULT_SETTINGS: Settings = {
 
   showPaperHeadings: true,
   continuousNumbering: false,
+  continuousFlow: true,
 
   nUp: 4,
   tileBorder: true,
@@ -143,6 +146,23 @@ export function filteredQuestions(paper: LoadedPaper): Question[] {
       // questions; otherwise the question must fall inside a questions run.
       (paper.runs.length === 0 || runs.some((r) => q.page >= r.from && q.page <= r.to)),
   );
+}
+
+/**
+ * The heading that introduces one paper inside a merged document.
+ *
+ * Both the layout engine and the assembler build sections, and both need this
+ * rule; one definition is what stops them drifting apart. The paper's own exam
+ * title says more than the file it arrived in, so it wins when the parse found
+ * one.
+ */
+export function sectionHeading(
+  paper: LoadedPaper,
+  settings: Settings,
+  paperCount: number,
+): string | undefined {
+  if (!settings.showPaperHeadings || paperCount < 2) return undefined;
+  return paper.header.exam?.trim() || paper.name;
 }
 
 /** Prose blocks of one paper that fall inside a run left in prose mode. */

@@ -1,5 +1,11 @@
 import { PDFDocument } from "pdf-lib";
-import { filteredProse, filteredQuestions, type LoadedPaper, type Settings } from "../settings";
+import {
+  filteredProse,
+  filteredQuestions,
+  sectionHeading,
+  type LoadedPaper,
+  type Settings,
+} from "../settings";
 import type { Run } from "../types";
 import { layoutSections, type TextSection } from "./layout";
 import { tile } from "./tile";
@@ -18,6 +24,12 @@ export interface AssembleResult {
  * Text runs go through the jsPDF layout engine and tile runs through pdf-lib,
  * then the chunks are concatenated in order. Splitting it this way is what lets
  * N-up tiling exist without rewriting the layout engine that already works.
+ *
+ * Every chunk is its own PDF, so a chunk boundary is always a page boundary.
+ * That is why `continuousFlow` is a question about chunking rather than about
+ * layout: sections gathered into one chunk run on from one another, and the
+ * layout engine puts a heading between them. A tile run always ends a chunk
+ * regardless, because pdf-lib output cannot share a page with jsPDF output.
  */
 export async function assemble(
   papers: LoadedPaper[],
@@ -26,11 +38,28 @@ export async function assemble(
   const chunks: Array<{ kind: "text" | "tile"; bytes: Uint8Array; pages: number }> = [];
   let questionCount = 0;
 
+  let pending: TextSection[] = [];
+  // The masthead belongs to whichever paper opens the chunk.
+  let pendingSource: LoadedPaper | undefined;
+
+  const flush = () => {
+    if (pending.length === 0) return;
+    const result = layoutSections(pending, settings, {}, pendingSource);
+    chunks.push({
+      kind: "text",
+      bytes: new Uint8Array(result.doc.output("arraybuffer") as ArrayBuffer),
+      pages: result.pageCount,
+    });
+    pending = [];
+    pendingSource = undefined;
+  };
+
   for (const paper of papers) {
     const groups = groupRuns(paper);
 
     for (const group of groups) {
       if (group.mode === "tile") {
+        flush();
         const bytes = await tile(
           group.runs.map((r) => ({ source: paper.source, from: r.from, to: r.to })),
           settings,
@@ -47,19 +76,18 @@ export async function assemble(
       if (questions.length === 0 && prose.length === 0) continue;
 
       questionCount += questions.length;
-      const section: TextSection = {
-        heading: settings.showPaperHeadings && papers.length > 1 ? paper.name : undefined,
+      pending.push({
+        heading: sectionHeading(paper, settings, papers.length),
         questions,
         prose,
-      };
-      const result = layoutSections([section], settings, {}, paper);
-      chunks.push({
-        kind: "text",
-        bytes: new Uint8Array(result.doc.output("arraybuffer") as ArrayBuffer),
-        pages: result.pageCount,
       });
+      pendingSource ??= paper;
+
+      if (!settings.continuousFlow) flush();
     }
   }
+
+  flush();
 
   if (chunks.length === 0) {
     const empty = await PDFDocument.create();

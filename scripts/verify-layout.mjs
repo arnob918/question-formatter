@@ -250,6 +250,28 @@ const merged = layout(two, DEFAULT_SETTINGS);
 ok("two papers double the question count", merged.questionCount === parsed.questions.length * 2);
 ok("two papers need more pages than one", merged.pageCount > layout(papers, DEFAULT_SETTINGS).pageCount);
 
+const flowed = layout(two, S({ continuousFlow: true }));
+const split = layout(two, S({ continuousFlow: false }));
+ok(
+  `running papers on costs no more pages (${flowed.pageCount} vs ${split.pageCount} split)`,
+  flowed.pageCount <= split.pageCount,
+);
+ok(
+  "the toggle changes no content, only where it sits",
+  flowed.questionCount === split.questionCount,
+  `${flowed.questionCount} vs ${split.questionCount}`,
+);
+
+// With no headings and no masthead there is nothing but the questions, so a
+// paper that starts its own page makes the two-paper document exactly twice the
+// one-paper document. That is the sharpest statement of what the toggle does.
+const bare = { showPaperHeadings: false, continuousFlow: false };
+ok(
+  "with the toggle off each paper starts a fresh page",
+  layout(two, S(bare)).pageCount === layout(papers, S(bare)).pageCount * 2,
+  `${layout(two, S(bare)).pageCount} vs 2 x ${layout(papers, S(bare)).pageCount}`,
+);
+
 console.log("\nextremes (must not throw or hang)");
 for (const cfg of [
   { columns: 5, fontSize: 5, margin: "narrow" },
@@ -429,6 +451,32 @@ console.log("\nassembly of mixed runs");
   ok("assembled page count is the sum of its parts", result.pageCount === result.parts.reduce((s, p) => s + p.pages, 0));
   ok(`tile part is ceil(5/4)=${tilePages} sheets`, result.parts.find((p) => p.kind === "tile").pages === tilePages);
   ok("only the questions run contributes questions", result.questionCount > 0 && result.questionCount < 50, String(result.questionCount));
+}
+
+{
+  // Every chunk is its own PDF, so counting text parts counts page breaks: two
+  // papers that run on share one chunk, two that do not need one each.
+  const flow = await assemble(two, S({ continuousFlow: true }));
+  const apart = await assemble(two, S({ continuousFlow: false }));
+  ok(
+    "two papers running on are assembled as one text part",
+    flow.parts.filter((p) => p.kind === "text").length === 1,
+    JSON.stringify(flow.parts),
+  );
+  ok(
+    "two papers kept apart are assembled as two",
+    apart.parts.filter((p) => p.kind === "text").length === 2,
+    JSON.stringify(apart.parts),
+  );
+  ok(
+    `running them on saves pages (${flow.pageCount} vs ${apart.pageCount})`,
+    flow.pageCount <= apart.pageCount,
+  );
+  ok(
+    "and keeps every question either way",
+    flow.questionCount === apart.questionCount && flow.questionCount === parsed.questions.length * 2,
+    `${flow.questionCount} vs ${apart.questionCount}`,
+  );
 }
 
 {

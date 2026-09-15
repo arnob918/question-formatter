@@ -5,6 +5,7 @@ import {
   clampColumns,
   filteredProse,
   filteredQuestions,
+  sectionHeading,
   type LoadedPaper,
   type Settings,
 } from "../settings";
@@ -34,6 +35,12 @@ interface Block {
   height: number;
   ruleAfter: boolean;
   gapAfter: number;
+  /** Start a fresh page here, unless nothing has been drawn yet. */
+  breakBefore?: boolean;
+  /** Leading space, dropped when the block lands at the top of a column. */
+  gapBefore?: number;
+  /** Needs room for what follows it, so a heading is never left stranded. */
+  keepWithNext?: boolean;
 }
 
 export interface LayoutResult {
@@ -72,7 +79,7 @@ export function layout(
   options: LayoutOptions = {},
 ): LayoutResult {
   const sections: TextSection[] = papers.map((paper) => ({
-    heading: settings.showPaperHeadings && papers.length > 1 ? paper.name : undefined,
+    heading: sectionHeading(paper, settings, papers.length),
     questions: filteredQuestions(paper),
     prose: filteredProse(paper),
   }));
@@ -115,6 +122,11 @@ export function layoutSections(
   for (const section of sections) {
     if (section.questions.length === 0 && section.prose.length === 0) continue;
 
+    // Where papers do not run on from one another, each starts its own page.
+    // Marking it here rather than in the assembler is what lets autofit, which
+    // measures through this function, predict the document it will get.
+    const first = blocks.length;
+
     if (section.heading) {
       blocks.push(buildPaperHeading(measurer, section.heading, settings, colWidth, lineHeight));
     }
@@ -130,6 +142,10 @@ export function layoutSections(
 
     for (const paragraph of section.prose) {
       blocks.push(buildProse(measurer, paragraph, settings, colWidth, lineHeight, maxImageHeight));
+    }
+
+    if (!settings.continuousFlow && first > 0 && blocks.length > first) {
+      blocks[first].breakBefore = true;
     }
   }
 
@@ -163,7 +179,16 @@ export function layoutSections(
     }
     y = topOf(page);
   };
+  const advancePage = () => {
+    if (!measureOnly) doc.addPage([size.width, size.height]);
+    page += 1;
+    column = 0;
+    y = topOf(page);
+  };
   const spaceLeft = () => contentBottom - y;
+  const atColumnTop = () => y === topOf(page);
+  /** Nothing drawn yet, so breaking here would only produce a blank page. */
+  const atStart = () => page === 1 && column === 0 && atColumnTop();
 
   if (!measureOnly && mastheadLines.length > 0) {
     let mastheadY = margin;
@@ -176,13 +201,22 @@ export function layoutSections(
   }
 
   for (const block of blocks) {
-    const columnHeight = contentBottom - topOf(page);
+    if (block.breakBefore && !atStart()) advancePage();
+    // A gap is separation between two blocks, so it is worth nothing at the top
+    // of a column; the break above has already provided all the separation there
+    // is.
+    if (block.gapBefore && !atColumnTop()) y += block.gapBefore;
 
-    if (block.height > spaceLeft()) {
+    const columnHeight = contentBottom - topOf(page);
+    // A heading needs what follows it, or it reads as a caption on the wrong
+    // paper. Two lines is enough to show the reader where the new paper begins.
+    const needed = block.height + (block.keepWithNext ? lineHeight * 2 : 0);
+
+    if (needed > spaceLeft()) {
       const keepable = settings.keepTogether && block.height <= columnHeight;
       // Never strand a lone opening line at the foot of a column.
       const orphaned = linesThatFit(block, spaceLeft()) < Math.min(2, block.lines.length);
-      if (keepable || orphaned) advanceColumn();
+      if (keepable || orphaned || block.keepWithNext) advanceColumn();
     }
 
     for (const line of block.lines) {
@@ -314,7 +348,16 @@ function buildPaperHeading(
     height: pt * settings.lineSpacing,
   }));
   const height = lines.reduce((s, l) => s + l.height, 0);
-  return { lines, height, ruleAfter: true, gapAfter: lineHeight * 0.7 };
+  return {
+    lines,
+    height,
+    ruleAfter: true,
+    gapAfter: lineHeight * 0.7,
+    // Only matters when papers run on from one another: the heading has to be
+    // visibly attached to the paper it opens, not to the one it follows.
+    gapBefore: lineHeight * 0.8,
+    keepWithNext: true,
+  };
 }
 
 function buildProse(

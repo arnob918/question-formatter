@@ -323,7 +323,14 @@ export function SettingsSheet(props: SettingsSheetProps) {
             {props.papers.length > 1 && (
               <div className="mt-3 space-y-1 border-t border-zinc-200 pt-3 dark:border-zinc-700">
                 <CheckboxRow
+                  label="Continue each paper where the last one ended"
+                  detail="Otherwise each paper starts on a new page"
+                  checked={settings.continuousFlow}
+                  onChange={(continuousFlow) => onChange({ continuousFlow })}
+                />
+                <CheckboxRow
                   label="Show a heading for each paper"
+                  detail="Its exam title, or the file name when it has none"
                   checked={settings.showPaperHeadings}
                   onChange={(showPaperHeadings) => onChange({ showPaperHeadings })}
                 />

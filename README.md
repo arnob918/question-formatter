@@ -60,7 +60,7 @@ stay usable with the preview still visible.
 | **Page** | A4 / Letter, margins, Helvetica / Times |
 | **Heading** | your own title, or reprint any part of the original masthead |
 | **Questions** | filter by number range and by type (true/false vs single-best-answer) |
-| **Several papers** | merge into one booklet, with per-paper headings and optional renumbering |
+| **Several papers** | merge into one booklet: run each paper on from the last or start it on a fresh page, per-paper headings, optional renumbering |
 | **Page ranges** | a mode per detected range: questions, prose, tiled, or left out |
 | **Tiled pages** | 1–9 original pages per sheet, with optional outlines |
 
@@ -188,6 +188,13 @@ needed.
 **Tiling did not require rewriting the layout engine.** jsPDF cannot embed PDF pages, so tiles go
 through pdf-lib; each range emits its own chunk and the chunks are concatenated in order. Autofit
 budgets for tiled pages first, since no font size changes how many sheets embedded originals need.
+
+Every chunk is a separate PDF, so a chunk boundary is always a page boundary — which is why
+"run each paper on from the last" is a question about how much goes into one chunk rather than a
+layout setting. Papers gathered into one chunk flow together with a heading between them; a tile
+range always ends a chunk, because pdf-lib output cannot share a page with jsPDF output. The layout
+engine knows about the same setting, so autofit predicts the document either way instead of always
+measuring the continuous one.
 
 **The preview is the generated PDF**, rendered back to canvas with pdf.js, rather than an HTML
 imitation of it. What you see cannot drift from what you download.
